@@ -80,6 +80,7 @@ export class AuthService {
 
 
   private async storeDatabaseOtp(email: string, otpHash: string): Promise<boolean> {
+    await this.prisma.emailOtpChallenge.deleteMany({ where: { expiresAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } } });
     const now = new Date();
     const expiresAt = new Date(now.getTime() + OTP_TTL_SECONDS * 1000);
     const resendAfter = new Date(now.getTime() + OTP_RESEND_SECONDS * 1000);
@@ -100,6 +101,20 @@ WHERE "email_otp_challenges"."resendAfter" <= NOW()
 RETURNING "id"
 `;
     return rows.length > 0;
+  }
+
+  private async recordDatabaseOtpFailure(email: string): Promise<void> {
+    await this.prisma.$executeRaw`
+UPDATE "email_otp_challenges"
+SET
+  "attempts" = LEAST("attempts" + 1, ${OTP_MAX_ATTEMPTS}),
+  "consumedAt" = CASE WHEN "attempts" + 1 >= ${OTP_MAX_ATTEMPTS} THEN NOW() ELSE "consumedAt" END,
+  "updatedAt" = NOW()
+WHERE "email" = ${email}
+  AND "attempts" < ${OTP_MAX_ATTEMPTS}
+  AND "consumedAt" IS NULL
+  AND "expiresAt" > NOW()
+`;
   }
 
   private async verifyDatabaseOtp(email: string, submittedHash: string): Promise<void> {
@@ -269,8 +284,23 @@ RETURNING "id"
         data: { consumedAt: new Date() },
       });
     } else if (redisResult === 0) {
+      await this.recordDatabaseOtpFailure(email).catch((error) => {
+        logger.warn("Could not mirror failed Redis OTP attempt to PostgreSQL", {
+          email,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
       throw new Error("Invalid or expired verification code");
     } else if (redisResult === -2) {
+      await this.prisma.emailOtpChallenge.updateMany({
+        where: { email, consumedAt: null },
+        data: { attempts: OTP_MAX_ATTEMPTS, consumedAt: new Date() },
+      }).catch((error) => {
+        logger.warn("Could not mirror Redis OTP lockout to PostgreSQL", {
+          email,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
       throw new Error("Too many incorrect attempts. Please request a new code");
     } else {
       await this.verifyDatabaseOtp(email, otpHash);
