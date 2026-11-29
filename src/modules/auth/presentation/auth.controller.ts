@@ -5,9 +5,9 @@ import { AuthService } from "../application/services/auth.service.js";
 import { DriveService } from "@/modules/media/infrastructure/drive.service.js";
 import { logger } from "@/shared/logger/logger.js";
 
-const isRedisConnectionError = (error: unknown): boolean => {
+const isOtpStorageUnavailable = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? "");
-  return /connection is closed|stream isn.t writeable|max retries per request|econnrefused|econnreset|etimedout|nr_closed/i.test(message);
+  return /connection is closed|stream isn.t writeable|max retries per request|econnrefused|econnreset|etimedout|nr_closed|can.t reach database server|connection terminated|connection timeout|\bp1001\b|\bp1002\b|\bp2024\b|verification is temporarily unavailable/i.test(message);
 };
 
 // Validation schemas
@@ -127,7 +127,7 @@ export class AuthController {
       const result = await this.authService.sendEmailOtp(data.email);
       res.json({ success: true, message: result.message, data: { isNewAccount: result.isNewAccount } });
     } catch (error: any) {
-      if (isRedisConnectionError(error)) {
+      if (isOtpStorageUnavailable(error)) {
         logger.error("Email OTP unavailable because Redis is not connected", error);
         res.status(503).json({
           success: false,
