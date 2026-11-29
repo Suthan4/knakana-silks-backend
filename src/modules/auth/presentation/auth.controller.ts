@@ -153,9 +153,11 @@ export class AuthController {
       const result = await this.authService.verifyEmailOtp(data.email, data.otp, data.termsAccepted);
       res.json({ success: true, message: "Signed in successfully", data: result });
     } catch (error: any) {
-      if (isRedisConnectionError(error)) {
-        logger.error("Email OTP verification unavailable because Redis is not connected", error);
-        res.status(503).json({
+      if (isOtpStorageUnavailable(error)) {
+  logger.error(
+    "Email OTP verification failed because both Redis and PostgreSQL storage are unavailable",
+    error
+  );        res.status(503).json({
           success: false,
           message: "Verification is temporarily unavailable. Please try again in a moment.",
         });
