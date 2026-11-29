@@ -69,7 +69,15 @@ This transport migration does not invent new order lifecycle notifications. It p
 
 The old auth email service had a Zoho app password hardcoded in Git history. The code no longer uses that credential, but a code change cannot revoke a secret that was previously committed. Revoke the exposed Zoho app password in Zoho Mail and generate a new one only if another application still needs Zoho SMTP. Do not reuse the exposed password.
 
-## 6. Verification
+## 6. Email OTP storage and Redis fallback
+
+- Set `OTP_HASH_SECRET` to a long, random, stable secret in QA and production. If omitted, the OTP HMAC currently falls back to `JWT_ACCESS_SECRET`.
+- Redis is the primary OTP store. PostgreSQL stores only an HMAC-SHA256 digest, five-minute expiry, 60-second resend cooldown, attempt counter, and consumed timestamp as a fallback/shadow record.
+- If Redis is unavailable, OTP issuance and verification use PostgreSQL. If both stores are unavailable, the API fails closed and does not send or accept an unstored/unverifiable code.
+- Incorrect codes count toward the five-attempt limit in either path. Challenges are single-use and expire after five minutes. Expired database records are cleaned opportunistically during new OTP issuance.
+- Apply the new `20261129090000_add_email_otp_challenges` migration through the normal `prisma migrate deploy` deployment step before testing database fallback.
+
+## 7. Verification
 
 Run locally or in CI:
 
