@@ -1,13 +1,13 @@
 # Amazon SES setup for Kankana Silks
 
-This backend sends application emails through Amazon SES in **Asia Pacific (Mumbai), ap-south-1**. The implementation uses the AWS SDK default credential provider chain; it does not use SMTP credentials or hardcoded AWS keys.
+This backend sends application emails through Amazon SES in **Asia Pacific (Mumbai), ap-south-1**. SES uses its own optional credential pair (`SES_AWS_ACCESS_KEY_ID` and `SES_AWS_SECRET_ACCESS_KEY`) independently of the S3 credentials (`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`). If the SES-specific pair is omitted, the AWS SDK default credential provider chain is used (for example, an EC2 instance role).
 
 ## 1. Environment
 
 The shared email transport supports two providers. Set `EMAIL_PROVIDER` explicitly per deployment:
 
 - QA: `EMAIL_PROVIDER=nodemailer` and configure the SMTP variables below.
-- Production: `EMAIL_PROVIDER=ses` and use the EC2 IAM role; no SMTP credentials are needed.
+- Production: `EMAIL_PROVIDER=ses`. To use separate IAM-user keys, set both `SES_AWS_ACCESS_KEY_ID` and `SES_AWS_SECRET_ACCESS_KEY` from a dedicated least-privilege `ses-mailer-user`; this does not change the S3 credentials. Alternatively, omit both SES-specific variables and use an EC2 IAM role.
 
 For QA SMTP, configure `SMTP_HOST`, `SMTP_PORT` (usually `587`), `SMTP_SECURE` (`false` for STARTTLS on 587, `true` for implicit TLS on 465), `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM_EMAIL`. Keep SMTP credentials only in the QA server environment/secrets, never in Git. Nodemailer is only selected when explicitly configured or when `APP_ENV=qa`.
 
@@ -26,7 +26,7 @@ All From addresses must use an SES-verified identity. The verified `kankanasilks
 
 ## 2. AWS permissions
 
-For an EC2 deployment, attach an IAM role to the instance and grant only SES sending permission for the verified domain identity. Replace `ACCOUNT_ID` with the AWS account ID:
+For a dedicated SES IAM user, grant only SES sending permission for the verified domain identity. Use its access key only for the SES client through the `SES_AWS_*` variables. Do not use `admin-service` credentials with `AdministratorAccess`. Replace `ACCOUNT_ID` with the AWS account ID:
 
 ```json
 {
@@ -41,7 +41,7 @@ For an EC2 deployment, attach an IAM role to the instance and grant only SES sen
 }
 ```
 
-The AWS SDK obtains temporary credentials from the EC2 instance role. Do not add AWS access keys to the application environment or source code.
+If you choose the EC2-role option instead, the AWS SDK obtains temporary credentials from the instance role. Never commit any access keys or secret keys to source control.
 
 ## 3. SES account settings
 

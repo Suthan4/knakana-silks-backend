@@ -20,7 +20,30 @@ export interface SesEmail {
 }
 
 const region = process.env.AWS_SES_REGION || "ap-south-1";
-const client = new SESv2Client({ region });
+const sesAccessKeyId = process.env.SES_AWS_ACCESS_KEY_ID?.trim();
+const sesSecretAccessKey = process.env.SES_AWS_SECRET_ACCESS_KEY?.trim();
+
+if (Boolean(sesAccessKeyId) !== Boolean(sesSecretAccessKey)) {
+  throw new Error(
+    "Configure both SES_AWS_ACCESS_KEY_ID and SES_AWS_SECRET_ACCESS_KEY, or leave both unset to use the AWS default credential provider chain.",
+  );
+}
+
+// SES can use a dedicated IAM user's credentials without changing the S3
+// client's existing AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY credentials.
+// When the SES-specific pair is absent, the AWS SDK default provider chain
+// remains available (for example, an EC2 instance role).
+const client = new SESv2Client({
+  region,
+  ...(sesAccessKeyId && sesSecretAccessKey
+    ? {
+        credentials: {
+          accessKeyId: sesAccessKeyId,
+          secretAccessKey: sesSecretAccessKey,
+        },
+      }
+    : {}),
+});
 
 const cleanHeader = (value: string): string => value.replace(/[\r\n]+/g, " ").trim();
 const encodeHeader = (value: string): string =>
