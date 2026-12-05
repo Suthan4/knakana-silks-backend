@@ -29,8 +29,9 @@ export const authenticate = async (
     if (!token && typeof req.query?.token === "string") {
       token = req.query.token;
     }
-    if (!token && req.cookies?.access_token) {
-      token = (req as any).cookies.accessToken;
+    // Cookie names must exactly match auth-cookies.ts.
+    if (!token && typeof req.cookies?.access_token === "string") {
+      token = req.cookies.access_token;
     }
 
     if (!token) {

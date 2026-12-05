@@ -123,7 +123,7 @@ export class AuthController {
     try {
       const data = z.object({ email: z.string().email() }).parse(req.body);
       const result = await this.authService.sendEmailOtp(data.email);
-      res.json({ success: true, message: result.message, data: { isNewAccount: result.isNewAccount } });
+      res.json({ success: true, message: result.message, data: { isNewAccount: result.isNewAccount, requiresTermsAcceptance: result.requiresTermsAcceptance } });
     } catch (error: any) {
       if (isOtpStorageUnavailable(error)) {
         logger.error("Email OTP unavailable because Redis is not connected", error);
@@ -191,7 +191,7 @@ export class AuthController {
 
   async refreshToken(req: Request, res: Response) {
     try {
-      const refreshToken = req.cookies?.refreshToken;
+      const refreshToken = req.cookies?.refresh_token;
 
       if (!refreshToken) {
         return res
@@ -213,7 +213,7 @@ export class AuthController {
 
   async revokeToken(req: Request, res: Response) {
     try {
-      const refreshToken = req.cookies?.refreshToken;
+      const refreshToken = req.cookies?.refresh_token;
 
       if (!refreshToken) {
         return res
