@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { container } from "tsyringe";
-import { authenticate } from "@/shared/middleware/auth.middleware.js";
+import { authenticateCustomer as authenticate } from "@/shared/middleware/auth.middleware.js";
 import { CartController } from "../controller/cart.controller.js";
 import { commerceReadLimiter, commerceWriteLimiter } from "@/shared/middleware/rate-limit.middleware.js";
 
