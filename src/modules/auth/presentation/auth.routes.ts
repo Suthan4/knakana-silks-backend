@@ -69,9 +69,9 @@ router.get(
     if (
       req.headers.authorization ||
       req.query.token ||
-req.cookies?.access_token
+      req.cookies?.access_token_admin
     ) {
-      return authenticate(req, res, next);
+      return authenticateAdmin(req, res, next);
     }
     next();
   },
