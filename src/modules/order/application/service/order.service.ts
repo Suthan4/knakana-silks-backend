@@ -238,7 +238,7 @@ export class OrderService {
     subtotal: number;
     couponDiscount: number;
     shippingCost: number;
-  }): OrderBreakdown {
+  }): Promise<OrderBreakdown> {
     const { subtotal, couponDiscount, shippingCost } = params;
     const taxableAmount = Math.max(0, subtotal - couponDiscount + shippingCost);
     // GST is centrally configured and disabled by default. It is deliberately
