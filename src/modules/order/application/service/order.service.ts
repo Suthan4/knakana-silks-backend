@@ -21,6 +21,7 @@ import {
 } from "@/generated/prisma/enums.js";
 import { IUserRepository } from "@/modules/auth/interface/Iuserrepository.js";
 import { StockManagementService } from "@/modules/stock/application/stock.management.service.js";
+import { getPrismaClient } from "@/lib/database/prisma.js";
 
 interface OrderBreakdown {
   subtotal: number;
@@ -36,10 +37,7 @@ interface OrderBreakdown {
 
 @injectable()
 export class OrderService {
-  private readonly CGST_RATE = 0.025; // 2.5%
-  private readonly SGST_RATE = 0.025; // 2.5%
-  private readonly TOTAL_GST_RATE  = this.CGST_RATE + this.SGST_RATE; // 5%
-  private readonly GST_RATE = 0.18; // 18%
+  private readonly prisma = getPrismaClient;
   private readonly FREE_SHIPPING_THRESHOLD = 1000;
   private readonly ORDER_CANCELLATION_WINDOW_HOURS = 24;
 
@@ -236,16 +234,21 @@ export class OrderService {
   /**
    * Calculate order breakdown with GST and coupon
    */
-  private calculateOrderBreakdown(params: {
+  private async calculateOrderBreakdown(params: {
     subtotal: number;
     couponDiscount: number;
     shippingCost: number;
   }): OrderBreakdown {
     const { subtotal, couponDiscount, shippingCost } = params;
-    const taxableAmount = subtotal - couponDiscount + shippingCost;
-    const cgstAmount = taxableAmount * this.CGST_RATE;
-    const sgstAmount = taxableAmount * this.SGST_RATE;
-    const gstAmount = cgstAmount + sgstAmount;
+    const taxableAmount = Math.max(0, subtotal - couponDiscount + shippingCost);
+    // GST is centrally configured and disabled by default. It is deliberately
+    // not derived from product/variant records, so one setting applies to every saree.
+    const gstSetting = await this.prisma.gstSetting.findUnique({ where: { id: 1 } });
+    const gstEnabled = gstSetting?.gstEnabled ?? false;
+    const gstRate = gstEnabled ? Number(gstSetting?.gstRate ?? 0) / 100 : 0;
+    const gstAmount = Math.round(taxableAmount * gstRate * 100) / 100;
+    const cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+    const sgstAmount = Math.round((gstAmount - cgstAmount) * 100) / 100;
 
     const total = taxableAmount + gstAmount;
 
@@ -365,7 +368,7 @@ console.log("orderItems:", JSON.stringify(orderItems, null, 2));
     }
   }
     // ✅ Recalculate breakdown with selected courier's shipping cost
-    const breakdown = this.calculateOrderBreakdown({ subtotal, couponDiscount, shippingCost });
+    const breakdown = await this.calculateOrderBreakdown({ subtotal, couponDiscount, shippingCost });
 
     return {
       breakdown,
