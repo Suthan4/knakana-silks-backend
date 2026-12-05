@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { container } from "tsyringe";
 import {
-  authenticate,
+  authenticateCustomer as authenticate,
+  authenticateAdmin,
   checkPermission,
 } from "@/shared/middleware/auth.middleware.js";
 import { ReviewController } from "../controller/review.controller.js";
@@ -78,7 +79,7 @@ router.delete("/reviews/:id/helpful", authenticate, (req, res) =>
  */
 router.get(
   "/admin/reviews",
-  authenticate,
+  authenticateAdmin,
   checkPermission("reviews", "read"),
   (req, res) => getReviewController().getAllReviews(req, res)
 );

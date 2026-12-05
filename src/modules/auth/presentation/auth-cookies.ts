@@ -1,11 +1,7 @@
 import type { Response } from "express";
 
-const ACCESS_COOKIE = "access_token";
-const REFRESH_COOKIE = "refresh_token";
-const ACCESS_MAX_AGE_MS = 15 * 60 * 1000;
-const REFRESH_MAX_AGE_MS = 2 * 24 * 60 * 60 * 1000;
-const REFRESH_COOKIE_PATH = "/api/auth/refresh";
-
+const ACCESS_MAX_AGE_MS = 60 * 60 * 1000;
+const REFRESH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const cookieBase = {
   httpOnly: true,
   secure:
@@ -15,26 +11,55 @@ const cookieBase = {
   sameSite: "lax" as const,
 };
 
-export function setAuthCookies(
+function setSessionCookies(
   res: Response,
   tokens: { accessToken: string; refreshToken: string },
+  audience: "customer" | "admin",
 ): void {
-  res.cookie(ACCESS_COOKIE, tokens.accessToken, {
+  const suffix = audience === "admin" ? "_admin" : "_user";
+  res.cookie(`access_token${suffix}`, tokens.accessToken, {
     ...cookieBase,
     path: "/",
     maxAge: ACCESS_MAX_AGE_MS,
   });
-  res.cookie(REFRESH_COOKIE, tokens.refreshToken, {
+  res.cookie(`refresh_token${suffix}`, tokens.refreshToken, {
     ...cookieBase,
-    path: REFRESH_COOKIE_PATH,
+    path: `/api/auth/${audience}/refresh-token`,
     maxAge: REFRESH_MAX_AGE_MS,
   });
 }
 
-export function clearAuthCookies(res: Response): void {
-  res.clearCookie(ACCESS_COOKIE, { ...cookieBase, path: "/" });
-  res.clearCookie(REFRESH_COOKIE, {
+export function setCustomerAuthCookies(
+  res: Response,
+  tokens: { accessToken: string; refreshToken: string },
+): void {
+  setSessionCookies(res, tokens, "customer");
+}
+
+export function setAdminAuthCookies(
+  res: Response,
+  tokens: { accessToken: string; refreshToken: string },
+): void {
+  setSessionCookies(res, tokens, "admin");
+}
+
+function clearSessionCookies(res: Response, audience: "customer" | "admin"): void {
+  const suffix = audience === "admin" ? "_admin" : "_user";
+  res.clearCookie(`access_token${suffix}`, { ...cookieBase, path: "/" });
+  res.clearCookie(`refresh_token${suffix}`, {
     ...cookieBase,
-    path: REFRESH_COOKIE_PATH,
+    path: `/api/auth/${audience}/refresh-token`,
   });
 }
+
+export function clearCustomerAuthCookies(res: Response): void {
+  clearSessionCookies(res, "customer");
+}
+
+export function clearAdminAuthCookies(res: Response): void {
+  clearSessionCookies(res, "admin");
+}
+
+// Legacy aliases are retained only for callers not yet migrated.
+export const setAuthCookies = setCustomerAuthCookies;
+export const clearAuthCookies = clearCustomerAuthCookies;

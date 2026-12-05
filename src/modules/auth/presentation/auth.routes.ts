@@ -4,6 +4,8 @@ import { AuthController } from "./auth.controller.js";
 import { AdminController } from "./admin.controller.js";
 import {
   authenticate,
+  authenticateCustomer,
+  authenticateAdmin,
   authorize,
   checkPermission,
 } from "@/shared/middleware/auth.middleware.js";
@@ -24,9 +26,9 @@ const getAdminController = () => container.resolve(AdminController);
 router.post("/auth/login", (req, res) => getAuthController().login(req, res));
 router.post("/auth/email-otp/send", (req, res) => getAuthController().sendEmailOtp(req, res));
 router.post("/auth/email-otp/verify", (req, res) => getAuthController().verifyEmailOtp(req, res));
-router.post("/auth/refresh-token", (req, res) =>
-  getAuthController().refreshToken(req, res)
-);
+router.post("/auth/refresh-token", (req, res) => getAuthController().refreshToken(req, res));
+router.post("/auth/customer/refresh-token", (req, res) => getAuthController().refreshToken(req, res));
+router.post("/auth/admin/refresh-token", (req, res) => getAuthController().refreshToken(req, res));
 router.post("/auth/forgot-password", (req, res) =>
   getAuthController().forgotPassword(req, res)
 );
@@ -34,20 +36,20 @@ router.post("/auth/reset-password", (req, res) =>
   getAuthController().resetPassword(req, res)
 );
 
-router.post("/auth/logout", authenticate, (req, res) =>
-  getAuthController().logout(req, res)
-);
+router.post("/auth/logout", authenticate, (req, res) => getAuthController().logout(req, res));
+router.post("/auth/customer/logout", authenticateCustomer, (req, res) => getAuthController().logout(req, res));
+router.post("/auth/admin/logout", authenticateAdmin, (req, res) => getAuthController().logout(req, res));
 router.post("/auth/revoke-token", authenticate, (req, res) =>
   getAuthController().revokeToken(req, res)
 );
-router.get("/auth/me", authenticate, (req, res) =>
-  getAuthController().getProfile(req, res)
-);
+router.get("/auth/me", authenticate, (req, res) => getAuthController().getProfile(req, res));
+router.get("/auth/customer/me", authenticateCustomer, (req, res) => getAuthController().getProfile(req, res));
+router.get("/auth/admin/me", authenticateAdmin, (req, res) => getAuthController().getProfile(req, res));
 
-router.put("/auth/profile", authenticate, (req, res) =>
+router.put("/auth/profile", authenticateCustomer, (req, res) =>
   getAuthController().updateProfile(req, res)
 );
-router.put("/auth/change-password", authenticate, (req, res) =>
+router.put("/auth/change-password", authenticateCustomer, (req, res) =>
   getAuthController().changePassword(req, res)
 );
 
@@ -56,7 +58,7 @@ router.put("/auth/change-password", authenticate, (req, res) =>
 // Drive connection status — tells the frontend whether Drive is connected
 router.get(
   "/auth/drive/status",
-  authenticate,
+  authenticateAdmin,
   (req, res) => getAuthController().getDriveStatus(req, res)
 );
 
@@ -67,9 +69,9 @@ router.get(
     if (
       req.headers.authorization ||
       req.query.token ||
-      (req as any).cookies?.accessToken
+      req.cookies?.access_token_admin
     ) {
-      return authenticate(req, res, next);
+      return authenticateAdmin(req, res, next);
     }
     next();
   },
@@ -96,7 +98,7 @@ router.post("/auth/newsletter/subscribe", async (req, res) => {
 // ============ Admin Routes ============
 router.post(
   "/admin/create-admin",
-  authenticate,
+  authenticateAdmin,
   authorize(UserRole.SUPER_ADMIN),
   (req, res) => getAdminController().createAdmin(req, res)
 );
@@ -110,7 +112,7 @@ router.post(
 
 router.get(
   "/admin/users",
-  authenticate,
+  authenticateAdmin,
   authorize(UserRole.SUPER_ADMIN, UserRole.ADMIN),
   (req, res) => getAdminController().listUsers(req, res)
 );

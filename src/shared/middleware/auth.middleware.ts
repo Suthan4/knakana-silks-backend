@@ -18,7 +18,7 @@ declare global {
 }
 
 // Authenticate user
-export const authenticate = async (
+const authenticateWithAudience = (audience: "customer" | "admin" | "legacy") => async (
   req: Request,
   res: Response,
   next: NextFunction
@@ -29,8 +29,17 @@ export const authenticate = async (
     if (!token && typeof req.query?.token === "string") {
       token = req.query.token;
     }
-    if (!token && (req as any).cookies?.accessToken) {
-      token = (req as any).cookies.accessToken;
+    // Never allow a cookie from the other application to authenticate this request.
+    if (!token) {
+      // Legacy shared routes are still used by some admin modules. Resolve the
+      // cookie audience from the route namespace; never fall back across roles.
+      const requestAudience = audience === "legacy"
+        ? (req.path.startsWith("/admin/") || req.path.startsWith("/auth/admin/")
+            ? "admin"
+            : "customer")
+        : audience;
+      const cookieName = requestAudience === "admin" ? "access_token_admin" : "access_token_user";
+      if (typeof req.cookies?.[cookieName] === "string") token = req.cookies[cookieName];
     }
 
     if (!token) {
@@ -41,6 +50,15 @@ export const authenticate = async (
     const authService = container.resolve(AuthService);
     const payload = authService.verifyAccessToken(token);
 
+    const requestAudience = audience === "legacy"
+      ? (req.path.startsWith("/admin/") || req.path.startsWith("/auth/admin/") ? "admin" : "customer")
+      : audience;
+    if (requestAudience === "customer" && payload.role !== UserRole.USER) {
+      return res.status(403).json({ success: false, message: "Customer account required." });
+    }
+    if (requestAudience === "admin" && payload.role === UserRole.USER) {
+      return res.status(403).json({ success: false, message: "Administrator account required." });
+    }
     req.user = payload;
     next();
   } catch (error) {
@@ -49,6 +67,10 @@ export const authenticate = async (
       .json({ success: false, message: "Invalid or expired token" });
   }
 };
+
+export const authenticate = authenticateWithAudience("legacy");
+export const authenticateCustomer = authenticateWithAudience("customer");
+export const authenticateAdmin = authenticateWithAudience("admin");
 
 // Authorize roles
 export const authorize = (...allowedRoles: UserRole[]) => {
@@ -79,6 +101,10 @@ export const checkPermission = (
       return res
         .status(401)
         .json({ success: false, message: "Authentication required" });
+    }
+
+    if (req.user.role === UserRole.USER) {
+      return res.status(403).json({ success: false, message: "Administrator account required." });
     }
 
     // Super admin has all permissions

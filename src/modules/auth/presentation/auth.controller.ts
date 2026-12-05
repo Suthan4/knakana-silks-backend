@@ -4,6 +4,7 @@ import { z } from "zod";
 import { AuthService } from "../application/services/auth.service.js";
 import { DriveService } from "@/modules/media/infrastructure/drive.service.js";
 import { logger } from "@/shared/logger/logger.js";
+import { clearAdminAuthCookies, clearCustomerAuthCookies, setAdminAuthCookies, setCustomerAuthCookies } from "./auth-cookies.js";
 
 const isOtpStorageUnavailable = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? "");
@@ -68,14 +69,11 @@ export class AuthController {
         data.termsAccepted
       );
 
+      setCustomerAuthCookies(res, result);
       res.status(201).json({
         success: true,
         message: "User registered successfully",
-        data: {
-          user: result.user,
-          accessToken: result.accessToken,
-          refreshToken: result.refreshToken,
-        },
+        data: { user: result.user },
       });
     } catch (error: any) {
       res.status(400).json({ success: false, message: error.message });
@@ -125,7 +123,7 @@ export class AuthController {
     try {
       const data = z.object({ email: z.string().email() }).parse(req.body);
       const result = await this.authService.sendEmailOtp(data.email);
-      res.json({ success: true, message: result.message, data: { isNewAccount: result.isNewAccount } });
+      res.json({ success: true, message: result.message, data: { isNewAccount: result.isNewAccount, requiresTermsAcceptance: result.requiresTermsAcceptance } });
     } catch (error: any) {
       if (isOtpStorageUnavailable(error)) {
         logger.error("Email OTP unavailable because Redis is not connected", error);
@@ -151,7 +149,12 @@ export class AuthController {
         termsAccepted: z.boolean().optional().default(false),
       }).parse(req.body);
       const result = await this.authService.verifyEmailOtp(data.email, data.otp, data.termsAccepted);
-      res.json({ success: true, message: "Signed in successfully", data: result });
+      setCustomerAuthCookies(res, result);
+      res.json({
+        success: true,
+        message: "Signed in successfully",
+        data: { user: result.user },
+      });
     } catch (error: any) {
       if (isOtpStorageUnavailable(error)) {
   logger.error(
@@ -175,14 +178,11 @@ export class AuthController {
       const data = loginSchema.parse(req.body);
       const result = await this.authService.login(data.email, data.password);
 
+      setAdminAuthCookies(res, result);
       res.json({
         success: true,
         message: "Login successful",
-        data: {
-          user: result.user,
-          accessToken: result.accessToken,
-          refreshToken: result.refreshToken,
-        },
+        data: { user: result.user },
       });
     } catch (error: any) {
       res.status(401).json({ success: false, message: error.message });
@@ -191,7 +191,7 @@ export class AuthController {
 
   async refreshToken(req: Request, res: Response) {
     try {
-      const refreshToken = req.cookies.refreshToken || req.body.refreshToken;
+      const refreshToken = req.path.includes("/admin/") ? req.cookies?.refresh_token_admin : req.cookies?.refresh_token_user;
 
       if (!refreshToken) {
         return res
@@ -201,12 +201,11 @@ export class AuthController {
 
       const tokens = await this.authService.refreshToken(refreshToken);
 
+      if (req.path.includes("/admin/")) setAdminAuthCookies(res, tokens);
+      else setCustomerAuthCookies(res, tokens);
       res.json({
         success: true,
-        data: {
-          accessToken: tokens.accessToken,
-          refreshToken: tokens.refreshToken,
-        },
+        message: "Session refreshed successfully",
       });
     } catch (error: any) {
       res.status(401).json({ success: false, message: error.message });
@@ -215,7 +214,7 @@ export class AuthController {
 
   async revokeToken(req: Request, res: Response) {
     try {
-      const refreshToken = req.cookies.refreshToken || req.body.refreshToken;
+      const refreshToken = req.path.includes("/admin/") ? req.cookies?.refresh_token_admin : req.cookies?.refresh_token_user;
 
       if (!refreshToken) {
         return res
@@ -224,6 +223,8 @@ export class AuthController {
       }
 
       await this.authService.revokeToken(refreshToken);
+      if (req.path.includes("/admin/")) clearAdminAuthCookies(res);
+      else clearCustomerAuthCookies(res);
 
       res.json({
         success: true,
@@ -238,7 +239,8 @@ export class AuthController {
     try {
       const userId = BigInt(req.user!.userId);
       await this.authService.logout(userId);
-      res.clearCookie("refreshToken");
+      if (req.path.includes("/admin/")) clearAdminAuthCookies(res);
+      else clearCustomerAuthCookies(res);
 
       res.json({
         success: true,

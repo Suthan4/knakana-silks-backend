@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { container } from "tsyringe";
 import {
-  authenticate,
+  authenticateCustomer as authenticate,
+  authenticateAdmin,
   checkPermission,
 } from "@/shared/middleware/auth.middleware.js";
 import { OrderController } from "../controller/order.controller.js";
@@ -100,7 +101,7 @@ router.get("/orders/:id/invoice", authenticate, (req, res) =>
  */
 router.get(
   "/admin/orders",
-  authenticate,
+  authenticateAdmin,
   checkPermission("orders", "read"),
   (req, res) => getOrderController().getAllOrders(req, res)
 );

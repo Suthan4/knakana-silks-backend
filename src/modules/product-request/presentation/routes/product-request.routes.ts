@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { container } from "tsyringe";
 import {
-  authenticate,
+  authenticateCustomer as authenticate,
+  authenticateAdmin,
   checkPermission,
 } from "@/shared/middleware/auth.middleware.js";
 import { ProductRequestController } from "../controller/product-request.controller.js";
@@ -31,7 +32,7 @@ router.delete("/product-requests/:id", authenticate, (req, res) =>
 // Admin routes
 router.get(
   "/admin/product-requests",
-  authenticate,
+  authenticateAdmin,
   checkPermission("product-requests", "read"),
   (req, res) => getProductRequestController().getAllRequests(req, res)
 );
