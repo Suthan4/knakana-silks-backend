@@ -108,11 +108,17 @@ export class BannerService {
   }
 
   async getBanner(id: string): Promise<Banner> {
-    const banner = await this.bannerRepository.findById(BigInt(id));
-    if (!banner) {
-      throw new Error("Banner not found");
-    }
-    return banner;
+    return cacheService.getOrSet(
+      CacheKeys.home.bannerDetail(id),
+      async () => {
+        const banner = await this.bannerRepository.findById(BigInt(id));
+        if (!banner) {
+          throw new Error("Banner not found");
+        }
+        return banner;
+      },
+      CacheTTL.home.details,
+    );
   }
 
   async getBanners(params: {
@@ -123,41 +129,44 @@ export class BannerService {
     sortBy?: string;
     sortOrder?: "asc" | "desc";
   }) {
-    const skip = (params.page - 1) * params.limit;
+    return cacheService.getOrSet(
+      CacheKeys.home.bannerList(params),
+      async () => {
+        const skip = (params.page - 1) * params.limit;
+        const where: any = {};
 
-    const where: any = {};
+        if (params.isActive !== undefined) {
+          where.isActive = params.isActive;
+        }
+        if (params.type !== undefined) {
+          where.type = params.type;
+        }
 
-    if (params.isActive !== undefined) {
-      where.isActive = params.isActive;
-    }
+        const orderBy: any = {};
+        orderBy[params.sortBy || "order"] = params.sortOrder || "asc";
 
-    // NEW: Filter by media type
-    if (params.type !== undefined) {
-      where.type = params.type;
-    }
+        const [banners, total] = await Promise.all([
+          this.bannerRepository.findAll({
+            skip,
+            take: params.limit,
+            where,
+            orderBy,
+          }),
+          this.bannerRepository.count(where),
+        ]);
 
-    const orderBy: any = {};
-    orderBy[params.sortBy || "order"] = params.sortOrder || "asc";
-
-    const [banners, total] = await Promise.all([
-      this.bannerRepository.findAll({
-        skip,
-        take: params.limit,
-        where,
-        orderBy,
-      }),
-      this.bannerRepository.count(where),
-    ]);
-
-    return {
-      banners,
-      pagination: {
-        page: params.page,
-        limit: params.limit,
-        total,
-        totalPages: Math.ceil(total / params.limit),
+        return {
+          banners,
+          pagination: {
+            page: params.page,
+            limit: params.limit,
+            total,
+            totalPages: Math.ceil(total / params.limit),
+          },
+        };
       },
-    };
+      CacheTTL.home.lists,
+    );
   }
 
   async getActiveBanners(): Promise<Banner[]> {

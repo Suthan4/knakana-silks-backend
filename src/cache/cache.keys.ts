@@ -63,6 +63,12 @@ export const CacheKeys = {
   home: {
     sections: () => `home:sections`,
     banners: () => `home:banners`,
+    sectionDetail: (id: string | number | bigint) => `home:section:detail:${id.toString()}`,
+    bannerDetail: (id: string | number | bigint) => `home:banner:detail:${id.toString()}`,
+    sectionList: (params: { page: number; limit: number; isActive?: boolean; type?: string; sortBy?: string; sortOrder?: string }) =>
+      `home:section:list:${encodeURIComponent(JSON.stringify({ page: params.page, limit: params.limit, isActive: params.isActive ?? null, type: params.type ?? null, sortBy: params.sortBy ?? "order", sortOrder: params.sortOrder ?? "asc" }))}`,
+    bannerList: (params: { page: number; limit: number; type?: string; isActive?: boolean; sortBy?: string; sortOrder?: string }) =>
+      `home:banner:list:${encodeURIComponent(JSON.stringify({ page: params.page, limit: params.limit, type: params.type ?? null, isActive: params.isActive ?? null, sortBy: params.sortBy ?? "order", sortOrder: params.sortOrder ?? "asc" }))}`,
     featuredCollections: () => `home:collections:featured`,
   },
 
@@ -166,6 +172,8 @@ export const CacheTTL = {
   home: {
     sections: 7200,      // 2 hours
     banners: 7200,       // 2 hours
+    details: 300,        // 5 minutes
+    lists: 300,          // 5 minutes
   },
   
   short: 300,            // 5 minutes
