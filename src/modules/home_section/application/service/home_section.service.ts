@@ -6,6 +6,9 @@ import type {
   SectionCTADTO,
 } from "../dtos/home_section.dtos.js";
 import { revalidateStorefrontHome } from "@/shared/services/home-revalidation.service.js";
+import { CacheModule } from "@/config/cache.module.js";
+import { cacheService } from "@/cache/cache.service.js";
+import { CacheKeys, CacheTTL } from "@/cache/cache.keys.js";
 
 @injectable()
 export class HomeSectionService {
@@ -91,7 +94,8 @@ export class HomeSectionService {
     }
 
     const createdSection = await this.homeSectionRepository.findById(section.id);
-    void revalidateStorefrontHome();
+    await CacheModule.home.clearAll();
+    await revalidateStorefrontHome();
     return createdSection;
   }
 
@@ -199,7 +203,8 @@ export class HomeSectionService {
     }
 
     const updatedSection = await this.homeSectionRepository.findById(sectionId);
-    void revalidateStorefrontHome();
+    await CacheModule.home.clearAll();
+    await revalidateStorefrontHome();
     return updatedSection;
   }
 
@@ -212,7 +217,8 @@ export class HomeSectionService {
     }
 
     await this.homeSectionRepository.delete(sectionId);
-    void revalidateStorefrontHome();
+    await CacheModule.home.clearAll();
+    await revalidateStorefrontHome();
   }
 
   async getHomeSection(id: string) {
@@ -262,6 +268,10 @@ export class HomeSectionService {
   }
 
   async getActiveSections() {
-    return this.homeSectionRepository.findActive();
+    return cacheService.getOrSet(
+      CacheKeys.home.sections(),
+      () => this.homeSectionRepository.findActive(),
+      CacheTTL.home.sections,
+    );
   }
 }
