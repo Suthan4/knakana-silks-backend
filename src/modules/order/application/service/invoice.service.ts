@@ -242,10 +242,12 @@ export class InvoiceService {
       const subtotal    = Number(order.subtotal);
       const discount    = Number(order.discount || 0);
       const shipping    = Number(order.shippingCost || 0);
-      const taxableBase = subtotal - discount + shipping;
-      const cgst        = Math.round(taxableBase * 0.025 * 100) / 100;
-      const sgst        = Math.round(taxableBase * 0.025 * 100) / 100;
-      const total       = Number(order.total); // use DB total as source of truth
+      // Use the GST amount captured when this order was paid. Existing orders
+      // retain their stored GST; new GST-disabled orders display no tax rows.
+      const gstAmount = Number(order.gstAmount ?? 0);
+      const cgst = Math.round((gstAmount / 2) * 100) / 100;
+      const sgst = Math.round((gstAmount - cgst) * 100) / 100;
+      const total = Number(order.total);
 
       const SX = 330;   // summary label x
       const VX = 470;   // value x
@@ -279,8 +281,10 @@ export class InvoiceService {
       }
 
       summaryRow("Courier Charges:", shipping === 0 ? "FREE" : rs(shipping));
-      summaryRow("CGST (2.5%):", rs(cgst));
-      summaryRow("SGST (2.5%):", rs(sgst));
+      if (gstAmount > 0) {
+        summaryRow("CGST:", rs(cgst));
+        summaryRow("SGST:", rs(sgst));
+      }
 
       // Total bar
       doc.moveTo(SX, y - 4).lineTo(545, y - 4).strokeColor("#999999").lineWidth(0.5).stroke();
