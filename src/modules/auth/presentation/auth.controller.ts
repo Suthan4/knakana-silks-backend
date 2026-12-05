@@ -191,7 +191,7 @@ export class AuthController {
 
   async refreshToken(req: Request, res: Response) {
     try {
-      const refreshToken = req.cookies?.refreshToken;
+      const refreshToken = req.cookies?.refresh_token;
 
       if (!refreshToken) {
         return res
@@ -213,7 +213,7 @@ export class AuthController {
 
   async revokeToken(req: Request, res: Response) {
     try {
-      const refreshToken = req.cookies?.refreshToken;
+      const refreshToken = req.cookies?.refresh_token;
 
       if (!refreshToken) {
         return res
