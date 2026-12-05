@@ -59,7 +59,12 @@ export class CacheService {
 
     try {
       const expiryTime = ttl !== undefined ? ttl : this.defaultTTL;
-      const serialized = JSON.stringify(value);
+      // Prisma records may contain BigInt IDs and file sizes. JSON cannot
+      // serialize BigInt directly; convert it to the same decimal-string form
+      // used by the API response before storing it in Redis.
+      const serialized = JSON.stringify(value, (_key, item) =>
+        typeof item === "bigint" ? item.toString() : item
+      );
       await this.redis.set(key, serialized, "EX", expiryTime);
     } catch (error: any) {
       console.error(`❌ [Cache SET error] Key "${key}":`, error.message);
