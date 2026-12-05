@@ -67,7 +67,7 @@ router.get(
     if (
       req.headers.authorization ||
       req.query.token ||
-      (req as any).cookies?.accessToken
+req.cookies?.access_token
     ) {
       return authenticate(req, res, next);
     }
