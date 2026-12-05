@@ -2,9 +2,9 @@ import type { Response } from "express";
 
 const ACCESS_COOKIE = "access_token";
 const REFRESH_COOKIE = "refresh_token";
-const ACCESS_MAX_AGE_MS = 15 * 60 * 1000;
-const REFRESH_MAX_AGE_MS = 2 * 24 * 60 * 60 * 1000;
-const REFRESH_COOKIE_PATH = "/api/auth/refresh";
+const ACCESS_MAX_AGE_MS = 60 * 60 * 1000;
+const REFRESH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const REFRESH_COOKIE_PATH = "/api/auth/refresh-token";
 
 const cookieBase = {
   httpOnly: true,
