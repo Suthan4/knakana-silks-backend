@@ -235,7 +235,11 @@ RETURNING "id"
       throw error;
     }
 
-    return { message: "Verification code sent", isNewAccount };
+    return {
+      message: "Verification code sent",
+      isNewAccount,
+      requiresTermsAcceptance: !existingUser || !existingUser.termsAccepted,
+    };
   }
 
   async verifyEmailOtp(rawEmail: string, rawOtp: string, termsAccepted = false) {
@@ -248,8 +252,8 @@ RETURNING "id"
     if (user && !user.isActive) {
       throw new Error("Account is deactivated");
     }
-    if (!user && !termsAccepted) {
-      throw new Error("Please accept the Terms of Service and Privacy Policy to create your account");
+    if ((!user || !user.termsAccepted) && !termsAccepted) {
+      throw new Error("Please accept the Terms of Service and Privacy Policy before continuing");
     }
 
     const otpHash = hashEmailOtp(email, rawOtp);
@@ -321,8 +325,11 @@ RETURNING "id"
         termsAccepted: true,
         emailVerified: true,
       });
-    } else if (!authenticatedUser.emailVerified) {
-      authenticatedUser = await this.userRepository.update(authenticatedUser.id, { emailVerified: true });
+    } else if (!authenticatedUser.emailVerified || (!authenticatedUser.termsAccepted && termsAccepted)) {
+      authenticatedUser = await this.userRepository.update(authenticatedUser.id, {
+        emailVerified: true,
+        ...(termsAccepted ? { termsAccepted: true } : {}),
+      });
     }
 
     const tokens = this.generateTokens({
