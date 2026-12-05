@@ -31,11 +31,14 @@ const authenticateWithAudience = (audience: "customer" | "admin" | "legacy") => 
     }
     // Never allow a cookie from the other application to authenticate this request.
     if (!token) {
-      const cookieName = audience === "admin"
-        ? "access_token_admin"
-        : audience === "customer"
-          ? "access_token_user"
-          : "access_token";
+      // Legacy shared routes are still used by some admin modules. Resolve the
+      // cookie audience from the route namespace; never fall back across roles.
+      const requestAudience = audience === "legacy"
+        ? (req.path.startsWith("/admin/") || req.path.startsWith("/auth/admin/")
+            ? "admin"
+            : "customer")
+        : audience;
+      const cookieName = requestAudience === "admin" ? "access_token_admin" : "access_token_user";
       if (typeof req.cookies?.[cookieName] === "string") token = req.cookies[cookieName];
     }
 
@@ -47,10 +50,13 @@ const authenticateWithAudience = (audience: "customer" | "admin" | "legacy") => 
     const authService = container.resolve(AuthService);
     const payload = authService.verifyAccessToken(token);
 
-    if (audience === "customer" && payload.role !== UserRole.USER) {
+    const requestAudience = audience === "legacy"
+      ? (req.path.startsWith("/admin/") || req.path.startsWith("/auth/admin/") ? "admin" : "customer")
+      : audience;
+    if (requestAudience === "customer" && payload.role !== UserRole.USER) {
       return res.status(403).json({ success: false, message: "Customer account required." });
     }
-    if (audience === "admin" && payload.role === UserRole.USER) {
+    if (requestAudience === "admin" && payload.role === UserRole.USER) {
       return res.status(403).json({ success: false, message: "Administrator account required." });
     }
     req.user = payload;
