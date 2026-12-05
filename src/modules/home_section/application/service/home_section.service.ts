@@ -6,6 +6,9 @@ import type {
   SectionCTADTO,
 } from "../dtos/home_section.dtos.js";
 import { revalidateStorefrontHome } from "@/shared/services/home-revalidation.service.js";
+import { CacheModule } from "@/config/cache.module.js";
+import { cacheService } from "@/cache/cache.service.js";
+import { CacheKeys, CacheTTL } from "@/cache/cache.keys.js";
 
 @injectable()
 export class HomeSectionService {
@@ -91,7 +94,8 @@ export class HomeSectionService {
     }
 
     const createdSection = await this.homeSectionRepository.findById(section.id);
-    void revalidateStorefrontHome();
+    await CacheModule.home.clearAll();
+    await revalidateStorefrontHome();
     return createdSection;
   }
 
@@ -199,7 +203,8 @@ export class HomeSectionService {
     }
 
     const updatedSection = await this.homeSectionRepository.findById(sectionId);
-    void revalidateStorefrontHome();
+    await CacheModule.home.clearAll();
+    await revalidateStorefrontHome();
     return updatedSection;
   }
 
@@ -212,15 +217,22 @@ export class HomeSectionService {
     }
 
     await this.homeSectionRepository.delete(sectionId);
-    void revalidateStorefrontHome();
+    await CacheModule.home.clearAll();
+    await revalidateStorefrontHome();
   }
 
   async getHomeSection(id: string) {
-    const section = await this.homeSectionRepository.findById(BigInt(id));
-    if (!section) {
-      throw new Error("Home section not found");
-    }
-    return section;
+    return cacheService.getOrSet(
+      CacheKeys.home.sectionDetail(id),
+      async () => {
+        const section = await this.homeSectionRepository.findById(BigInt(id));
+        if (!section) {
+          throw new Error("Home section not found");
+        }
+        return section;
+      },
+      CacheTTL.home.details,
+    );
   }
 
   async getHomeSections(params: {
@@ -231,37 +243,46 @@ export class HomeSectionService {
     sortBy?: string;
     sortOrder?: "asc" | "desc";
   }) {
-    const skip = (params.page - 1) * params.limit;
+    return cacheService.getOrSet(
+      CacheKeys.home.sectionList(params),
+      async () => {
+        const skip = (params.page - 1) * params.limit;
+        const where: any = {};
+        if (params.isActive !== undefined) where.isActive = params.isActive;
+        if (params.type) where.type = params.type;
 
-    const where: any = {};
-    if (params.isActive !== undefined) where.isActive = params.isActive;
-    if (params.type) where.type = params.type;
+        const orderBy: any = {};
+        orderBy[params.sortBy || "order"] = params.sortOrder || "asc";
 
-    const orderBy: any = {};
-    orderBy[params.sortBy || "order"] = params.sortOrder || "asc";
+        const [sections, total] = await Promise.all([
+          this.homeSectionRepository.findAll({
+            skip,
+            take: params.limit,
+            where,
+            orderBy,
+          }),
+          this.homeSectionRepository.count(where),
+        ]);
 
-    const [sections, total] = await Promise.all([
-      this.homeSectionRepository.findAll({
-        skip,
-        take: params.limit,
-        where,
-        orderBy,
-      }),
-      this.homeSectionRepository.count(where),
-    ]);
-
-    return {
-      sections,
-      pagination: {
-        page: params.page,
-        limit: params.limit,
-        total,
-        totalPages: Math.ceil(total / params.limit),
+        return {
+          sections,
+          pagination: {
+            page: params.page,
+            limit: params.limit,
+            total,
+            totalPages: Math.ceil(total / params.limit),
+          },
+        };
       },
-    };
+      CacheTTL.home.lists,
+    );
   }
 
   async getActiveSections() {
-    return this.homeSectionRepository.findActive();
+    return cacheService.getOrSet(
+      CacheKeys.home.sections(),
+      () => this.homeSectionRepository.findActive(),
+      CacheTTL.home.sections,
+    );
   }
 }
