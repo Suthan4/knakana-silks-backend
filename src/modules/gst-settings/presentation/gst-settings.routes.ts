@@ -6,6 +6,22 @@ import { getPrismaClient } from "@/lib/database/prisma.js";
 const router = Router();
 const prisma = getPrismaClient;
 
+router.get("/gst-settings/public", async (_req: Request, res: Response) => {
+  try {
+    const setting = await prisma.gstSetting.findUnique({ where: { id: 1 } });
+    res.json({
+      success: true,
+      data: {
+        gstEnabled: setting?.gstEnabled ?? false,
+        gstRate: setting ? Number(setting.gstRate) : 5,
+      },
+    });
+  } catch (error) {
+    console.error("Unable to read public GST configuration", error);
+    res.status(500).json({ success: false, message: "Unable to load checkout tax settings." });
+  }
+});
+
 router.get(
   "/admin/gst-settings",
   authenticate,
