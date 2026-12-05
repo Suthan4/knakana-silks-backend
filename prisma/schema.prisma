@@ -1330,3 +1330,15 @@ model EmailOtpChallenge {
   @@index([expiresAt])
   @@map("email_otp_challenges")
 }
+
+
+// Global checkout GST configuration. GST is disabled by default and applies uniformly to all products.
+model GstSetting {
+  id        Int      @id @default(1)
+  gstEnabled Boolean @default(false)
+  gstRate   Decimal  @default(5.00) @db.Decimal(5, 2)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("gst_settings")
+}
