@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { container } from "tsyringe";
 import {
-  authenticate,
+  authenticateCustomer as authenticate,
+  authenticateAdmin,
   checkPermission,
 } from "@/shared/middleware/auth.middleware.js";
 import { ReturnController } from "../controller/return.controller.js";
@@ -61,7 +62,7 @@ router.get("/returns/:id/track", authenticate, (req, res) =>
  */
 router.get(
   "/admin/returns",
-  authenticate,
+  authenticateAdmin,
   checkPermission("returns", "read"),
   (req, res) => getReturnController().getAllReturns(req, res)
 );
