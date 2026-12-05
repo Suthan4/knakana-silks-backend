@@ -485,7 +485,7 @@ console.log("orderItems:", JSON.stringify(orderItems, null, 2));
       appliedCoupon = couponResult.coupon;
     }
 
-    const breakdown = this.calculateOrderBreakdown({ subtotal, couponDiscount, shippingCost });
+    const breakdown = await this.calculateOrderBreakdown({ subtotal, couponDiscount, shippingCost });
 
     if (data.paymentMethod === "COD" && breakdown.total > 2000) {
       throw new Error("COD is available only for orders up to ₹2000");
