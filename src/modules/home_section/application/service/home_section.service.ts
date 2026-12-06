@@ -279,10 +279,20 @@ export class HomeSectionService {
   }
 
   async getActiveSections() {
-    return cacheService.getOrSet(
-      CacheKeys.home.sections(),
+    const cacheKey = CacheKeys.home.sections();
+    const result = await cacheService.getOrSetWithMeta(
+      cacheKey,
       () => this.homeSectionRepository.findActive(),
       CacheTTL.home.sections,
     );
+
+    console.info("[CACHE][HOME_SECTIONS]", {
+      key: cacheKey,
+      cache: result.source,
+      ttlSeconds: CacheTTL.home.sections,
+      count: Array.isArray(result.data) ? result.data.length : 0,
+    });
+
+    return result.data;
   }
 }
