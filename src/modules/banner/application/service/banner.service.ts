@@ -170,10 +170,20 @@ export class BannerService {
   }
 
   async getActiveBanners(): Promise<Banner[]> {
-    return cacheService.getOrSet(
-      CacheKeys.home.banners(),
+    const cacheKey = CacheKeys.home.banners();
+    const result = await cacheService.getOrSetWithMeta(
+      cacheKey,
       () => this.bannerRepository.findActive(),
       CacheTTL.home.banners,
     );
+
+    console.info("[CACHE][BANNERS]", {
+      key: cacheKey,
+      cache: result.source,
+      ttlSeconds: CacheTTL.home.banners,
+      count: Array.isArray(result.data) ? result.data.length : 0,
+    });
+
+    return result.data;
   }
 }
