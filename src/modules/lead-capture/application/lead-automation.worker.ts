@@ -125,53 +125,56 @@ export class LeadAutomationWorker {
           continue;
         }
 
-        const claimed = await this.prisma.abandonedCartReminder.updateMany({
-          where: { id: reminder.id, status: "SCHEDULED" },
-          data: { status: "QUEUED" },
-        });
-        if (claimed.count !== 1) continue;
-
         const snapshot = Array.isArray(reminder.cartSnapshot)
-          ? reminder.cartSnapshot as Array<Record<string, unknown>>
+          ? (reminder.cartSnapshot as Array<Record<string, unknown>>)
           : [];
         const rows = snapshot.map((item) => {
           const name = escapeHtml(String(item.name || "Silk saree"));
-          const variant = item.variantName ? "<br><small>" + escapeHtml(String(item.variantName)) + "</small>" : "";
+          const variant = item.variantName
+            ? "<br><small>" + escapeHtml(String(item.variantName)) + "</small>"
+            : "";
           const quantity = Math.max(1, Number(item.quantity) || 1);
           const price = Number(item.price);
           const priceText = Number.isFinite(price) ? "₹" + price.toLocaleString("en-IN") : "";
           return "<li><strong>" + name + "</strong>" + variant + " — Qty " + quantity + (priceText ? " — " + priceText : "") + "</li>";
         }).join("");
+
         const recoveryUrl = SITE_URL + "/cart/recover?token=" + encodeURIComponent(reminder.token);
         const html = [
           "<h2>Your Kankana Silks cart is saved</h2>",
-          "<p>We saved the items you chose. You can return to them whenever you're ready.</p>",
+          "<p>We saved the items you chose. You can return to them whenever you are ready.</p>",
           "<ul>" + rows + "</ul>",
           '<p><a href="' + recoveryUrl + '">Restore my cart</a></p>',
           "<p>This is the one reminder you requested. No discount or stock reservation is implied.</p>",
         ].join("");
 
-        const inserted = await this.prisma.$queryRawUnsafe<Array<{ id: bigint }>>(
-          'INSERT INTO "email_jobs" ("recipient", "subject", "html") VALUES ($1, $2, $3) RETURNING "id"',
-          reminder.email,
-          "[CART_RECOVERY:" + reminder.token + "] Your saved Kankana Silks cart",
-          html,
-        );
-        if (inserted[0]?.id) {
-          await this.prisma.abandonedCartReminder.update({
+        // Claim, create the outbox job, and link it atomically so retries cannot
+        // leave orphaned or duplicate email jobs.
+        await this.prisma.$transaction(async (tx) => {
+          const claimed = await tx.abandonedCartReminder.updateMany({
+            where: { id: reminder.id, status: "SCHEDULED" },
+            data: { status: "QUEUED" },
+          });
+          if (claimed.count !== 1) return;
+
+          const inserted = await tx.$queryRawUnsafe<Array<{ id: bigint }>>(
+            'INSERT INTO "email_jobs" ("recipient", "subject", "html") VALUES ($1, $2, $3) RETURNING "id"',
+            reminder.email,
+            "[CART_RECOVERY:" + reminder.token + "] Your saved Kankana Silks cart",
+            html,
+          );
+          if (!inserted[0]?.id) throw new Error("Cart recovery email job was not created.");
+
+          await tx.abandonedCartReminder.update({
             where: { id: reminder.id },
             data: { emailJobId: inserted[0].id },
           });
-        }
+        });
       } catch (error) {
         console.error("[LEAD_AUTOMATION] Could not queue cart reminder", {
           reminderId: reminder.id.toString(),
           error,
         });
-        await this.prisma.abandonedCartReminder.updateMany({
-          where: { id: reminder.id, status: "QUEUED" },
-          data: { status: "SCHEDULED" },
-        }).catch(() => undefined);
       }
     }
   }
