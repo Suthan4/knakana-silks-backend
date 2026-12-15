@@ -267,6 +267,7 @@ router.post("/cart-recovery", publicLimiter, async (req: Request, res: Response)
         token, email: data.email.toLowerCase(), name: data.name || null,
         cartSnapshot: snapshot, status: "SCHEDULED",
         scheduledFor: new Date(Date.now() + 60 * 60 * 1000),
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       },
     });
     res.status(201).json({ success: true, message: "We'll send one reminder with your saved cart in about an hour." });
@@ -284,8 +285,14 @@ router.get("/cart-recovery/:token", async (req: Request, res: Response) => {
   }
   try {
     const reminder = await prisma.abandonedCartReminder.findUnique({ where: { token } });
-    if (!reminder || !["SCHEDULED", "QUEUED", "SENT"].includes(reminder.status)) {
-      res.status(404).json({ success: false, message: "This cart recovery link is no longer available." });
+    if (!reminder || reminder.expiresAt <= new Date() || !["SCHEDULED", "QUEUED", "SENT"].includes(reminder.status)) {
+      if (reminder && reminder.expiresAt <= new Date()) {
+        await prisma.abandonedCartReminder.updateMany({
+          where: { id: reminder.id, status: { in: ["SCHEDULED", "QUEUED", "SENT"] } },
+          data: { status: "EXPIRED" },
+        });
+      }
+      res.status(404).json({ success: false, message: "This cart recovery link has expired or is no longer available." });
       return;
     }
     await prisma.abandonedCartReminder.updateMany({
