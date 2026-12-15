@@ -99,55 +99,43 @@ export class StockManagementService {
       notes,
     } = params;
 
-    // ✅ Use transaction to ensure atomicity
     await this.prisma.$transaction(async (tx) => {
-      // Find or create stock record
       let stock = await tx.stock.findFirst({
-        where: {
-          productId,
-          variantId: variantId ?? null,
-          warehouseId,
-        },
+        where: { productId, variantId: variantId ?? null, warehouseId },
       });
+      const previousQuantity = Math.max(0, Number(stock?.quantity ?? 0));
+      const previousThreshold = Math.max(0, Number(stock?.lowStockThreshold ?? 10));
 
       if (!stock) {
-        // Create new stock record if doesn't exist
         stock = await tx.stock.create({
           data: {
             productId,
             variantId: variantId ?? null,
             warehouseId,
-            quantity: Math.max(0, quantity), // Can't go below 0
+            quantity: Math.max(0, quantity),
             lowStockThreshold: 10,
           },
         });
-
-        console.log(
-          `✅ Created stock record: Product ${productId}, Warehouse ${warehouseId}`
-        );
       } else {
-        // Update existing stock
         const newQuantity = Math.max(0, stock.quantity + quantity);
-
         await tx.stock.update({
           where: { id: stock.id },
           data: { quantity: newQuantity },
         });
-
-        console.log(
-          `✅ Stock updated: ${stock.quantity} → ${newQuantity} (${
-            quantity > 0 ? "+" : ""
-          }${quantity})`
-        );
       }
 
-      // Automatically close matching requests only when this exact stock row
-      // satisfies the same availability rule used by order validation.
       if (quantity > 0) {
         const [product, updatedStock] = await Promise.all([
           tx.product.findUnique({
             where: { id: productId },
-            select: { isActive: true, allowOutOfStockOrders: true },
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              isActive: true,
+              allowOutOfStockOrders: true,
+              category: { select: { slug: true } },
+            },
           }),
           tx.stock.findFirst({
             where: { productId, variantId: variantId ?? null, warehouseId },
@@ -156,10 +144,16 @@ export class StockManagementService {
 
         const physicalStock = Math.max(0, Number(updatedStock?.quantity ?? 0));
         const threshold = Math.max(0, Number(updatedStock?.lowStockThreshold ?? 0));
+        const allowOutOfStockOrders = product?.allowOutOfStockOrders === true;
         const isPurchasable = Boolean(
           product?.isActive &&
           physicalStock > 0 &&
-          (product.allowOutOfStockOrders || threshold <= 0 || physicalStock >= threshold)
+          (allowOutOfStockOrders || threshold <= 0 || physicalStock >= threshold)
+        );
+        const wasPurchasable = Boolean(
+          product?.isActive &&
+          previousQuantity > 0 &&
+          (allowOutOfStockOrders || previousThreshold <= 0 || previousQuantity >= previousThreshold)
         );
 
         if (isPurchasable) {
@@ -176,35 +170,61 @@ export class StockManagementService {
             },
           });
 
-          // Close each request conditionally. Only the transaction that
-          // actually changes PENDING/APPROVED to CLOSED enqueues notifications.
           for (const request of activeRequests) {
             const closed = await tx.productRequest.updateMany({
-              where: {
-                id: request.id,
-                status: { in: ["PENDING", "APPROVED"] },
-              },
+              where: { id: request.id, status: { in: ["PENDING", "APPROVED"] } },
               data: { status: "CLOSED" },
             });
 
             if (closed.count === 1) {
-              await enqueueEmailJobs(
-                tx,
-                buildRestockedRequestClosedEmailJobs(request),
-              );
+              await enqueueEmailJobs(tx, buildRestockedRequestClosedEmailJobs(request));
             }
+          }
+        }
+
+        // Notify anonymous and signed-in storefront alert subscribers only on
+        // a genuine transition into purchasable stock. Keep claim + enqueue in
+        // the same transaction so concurrent stock updates cannot double-send.
+        if (product && isPurchasable && !wasPurchasable) {
+          const subscriptions = await tx.productAvailabilitySubscription.findMany({
+            where: {
+              productId,
+              status: "ACTIVE",
+              ...(variantId
+                ? { OR: [{ variantId }, { variantId: null }] }
+                : { variantId: null }),
+            },
+          });
+
+          const productPath = product.category?.slug
+            ? `/${encodeURIComponent(product.category.slug)}/${encodeURIComponent(product.slug)}`
+            : `/products/${encodeURIComponent(product.slug)}`;
+          const productUrl = `https://www.kankanasilks.com${productPath}`;
+          const safeProductName = product.name.replace(/[&<>"']/g, (character) => ({
+            "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+          })[character] ?? character);
+
+          for (const subscription of subscriptions) {
+            const claimed = await tx.productAvailabilitySubscription.updateMany({
+              where: { id: subscription.id, status: "ACTIVE" },
+              data: { status: "QUEUED" },
+            });
+            if (claimed.count !== 1) continue;
+
+            await enqueueEmailJobs(tx, [{
+              recipient: subscription.email,
+              subject: `[PRODUCT_AVAILABILITY:${subscription.id.toString()}] Back in stock — ${product.name}`,
+              html: `<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#30252a"><p>The saree you asked us to watch is available again.</p><h2>${safeProductName}</h2><p>Stock has been updated. Please check the current product options and availability before ordering.</p><p><a href="${productUrl}" style="display:inline-block;padding:12px 20px;background:#5b2433;color:#fff;text-decoration:none;border-radius:24px">View saree</a></p><p style="font-size:12px;color:#777">You requested this availability alert from Kankana Silks.</p></div>`,
+            }]);
           }
         }
       }
 
-      // ✅ Create adjustment log
       await tx.stockAdjustment.create({
         data: {
           stockId: stock.id,
           quantity,
-          reason: `${reason}${referenceId ? ` - Ref: ${referenceId}` : ""}${
-            notes ? ` - ${notes}` : ""
-          }`,
+          reason: `${reason}${referenceId ? ` - Ref: ${referenceId}` : ""}${notes ? ` - ${notes}` : ""}`,
           createdBy: createdBy || "SYSTEM",
         },
       });
