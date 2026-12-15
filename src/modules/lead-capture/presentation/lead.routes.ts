@@ -72,13 +72,6 @@ const escapeHtml = (value: string) =>
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[char] ?? char);
 
-function queueEmail(tx: typeof prisma, recipient: string, subject: string, html: string, sendAt = new Date()) {
-  return tx.$executeRaw`
-    INSERT INTO "email_jobs" ("recipient", "subject", "html", "next_attempt_at")
-    VALUES (${recipient}, ${subject}, ${html}, ${sendAt})
-  `;
-}
-
 // General and product-specific enquiries. The lead is committed before the
 // notification job is queued, so transient SES failures cannot lose the lead.
 router.post("/leads", publicLeadLimiter, async (req: Request, res: Response) => {
