@@ -98,6 +98,20 @@ export class EmailJobWorker {
           html: job.html,
         });
 
+        // Skip jobs cancelled after they were claimed (for example, a cart
+        // converting to an order while this worker batch was starting).
+        const currentJob = await this.prisma.emailJob.findUnique({
+          where: { id: job.id },
+          select: { status: true },
+        });
+        if (currentJob?.status !== "PROCESSING") continue;
+
+        await this.emailService.sendEmail({
+          to: job.recipient,
+          subject: job.subject,
+          html: job.html,
+        });
+
         await this.prisma.$executeRaw`
           UPDATE "email_jobs"
           SET
@@ -105,8 +119,24 @@ export class EmailJobWorker {
             "sent_at" = NOW(),
             "locked_at" = NULL,
             "last_error" = NULL
-          WHERE "id" = ${job.id}
+          WHERE "id" = ${job.id} AND "status" = 'PROCESSING'
         `;
+
+        const availabilityMatch = job.subject.match(/^\\[PRODUCT_AVAILABILITY:(\\d+)\\]/);
+        if (availabilityMatch) {
+          await this.prisma.productAvailabilitySubscription.updateMany({
+            where: { id: BigInt(availabilityMatch[1]), status: "QUEUED" },
+            data: { status: "NOTIFIED", notifiedAt: new Date() },
+          });
+        }
+
+        const cartMatch = job.subject.match(/^\\[CART_RECOVERY:([0-9a-f-]{36})\\]/i);
+        if (cartMatch) {
+          await this.prisma.abandonedCartReminder.updateMany({
+            where: { token: cartMatch[1], status: "SCHEDULED" },
+            data: { status: "SENT", sentAt: new Date() },
+          });
+        }
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unknown email delivery error";
@@ -126,6 +156,23 @@ export class EmailJobWorker {
             "last_error" = ${message.slice(0, 2000)}
           WHERE "id" = ${job.id}
         `;
+
+        if (permanentlyFailed) {
+          const failedAvailabilityMatch = job.subject.match(/^\\[PRODUCT_AVAILABILITY:(\\d+)\\]/);
+          if (failedAvailabilityMatch) {
+            await this.prisma.productAvailabilitySubscription.updateMany({
+              where: { id: BigInt(failedAvailabilityMatch[1]), status: "QUEUED" },
+              data: { status: "FAILED" },
+            });
+          }
+          const failedCartMatch = job.subject.match(/^\\[CART_RECOVERY:([0-9a-f-]{36})\\]/i);
+          if (failedCartMatch) {
+            await this.prisma.abandonedCartReminder.updateMany({
+              where: { token: failedCartMatch[1], status: "SCHEDULED" },
+              data: { status: "FAILED" },
+            });
+          }
+        }
 
         console.error("[EMAIL_WORKER] Delivery failed", {
           jobId: job.id.toString(),
