@@ -910,6 +910,35 @@ console.log("✅ Shiprocket createOrder response:", JSON.stringify(shiprocketOrd
       await this.cartRepository.clearCart(cart.id);
     }
 
+    // An order was just created successfully. Cancel the customer's pending
+    // cart recovery reminders so an email cannot arrive after purchase.
+    const normalizedCustomerEmail = user.email.trim().toLowerCase();
+    const pendingReminders = await this.prisma.abandonedCartReminder.findMany({
+      where: {
+        email: normalizedCustomerEmail,
+        status: { in: ["SCHEDULED", "QUEUED"] },
+      },
+      select: { id: true, emailJobId: true },
+    });
+    if (pendingReminders.length > 0) {
+      await this.prisma.abandonedCartReminder.updateMany({
+        where: {
+          id: { in: pendingReminders.map((reminder) => reminder.id) },
+          status: { in: ["SCHEDULED", "QUEUED"] },
+        },
+        data: { status: "CANCELLED" },
+      });
+      const queuedEmailJobIds = pendingReminders
+        .map((reminder) => reminder.emailJobId)
+        .filter((id): id is bigint => id !== null);
+      if (queuedEmailJobIds.length > 0) {
+        await this.prisma.emailJob.updateMany({
+          where: { id: { in: queuedEmailJobIds }, status: "PENDING" },
+          data: { status: "CANCELLED" },
+        });
+      }
+    }
+
     // Get complete order
     const completeOrder = await this.orderRepository.findById(order.id);
 
