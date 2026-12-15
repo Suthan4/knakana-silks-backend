@@ -383,12 +383,13 @@ router.post("/marketing/first-order-offer/claim", publicLimiter, async (req: Req
         'INSERT INTO "first_order_offer_claims" ("email","couponId","couponCode") VALUES ($1,$2,$3) ON CONFLICT ("email","couponId") DO NOTHING RETURNING "id"',
         email, coupon.id, coupon.code,
       );
-      if (inserted.length === 0) return false;
+      const claimId = inserted[0]?.id;
+      if (!claimId) return false;
       const link = SITE_URL + "/shop";
       const html = "<h2>Your first-order privilege</h2><p>Use <strong>" + escapeHtml(coupon.code) + "</strong> at checkout. " + escapeHtml(coupon.description || "Offer terms apply.") + "</p><p><a href=\"" + link + "\">Continue shopping at Kankana Silks</a></p><p>Valid until " + coupon.validUntil.toISOString().slice(0, 10) + ".</p>";
       await tx.$executeRawUnsafe(
         'INSERT INTO "email_jobs" ("recipient","subject","html") VALUES ($1,$2,$3)',
-        email, "Your Kankana Silks first-order offer: " + coupon.code, html,
+        email, "[FIRST_ORDER_OFFER:" + claimId.toString() + "] Your Kankana Silks first-order offer: " + coupon.code, html,
       );
       return true;
     });
