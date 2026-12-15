@@ -268,7 +268,6 @@ router.post("/cart-recovery", publicLimiter, async (req: Request, res: Response)
         cartSnapshot: snapshot, status: "SCHEDULED",
         scheduledFor: new Date(Date.now() + 60 * 60 * 1000),
         expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
       },
     });
     res.status(201).json({ success: true, message: "We'll send one reminder with your saved cart in about an hour." });
