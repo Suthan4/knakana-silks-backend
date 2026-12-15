@@ -68,6 +68,7 @@ export interface ICouponRepository {
   // Usage Management
   incrementUsage(id: bigint): Promise<void>;
   getUserUsageCount(couponId: bigint, userId: bigint): Promise<number>;
+  getUserOrderCount(userId: bigint): Promise<number>;
   
   // 🆕 NEW: Scope Management
   addCategories(couponId: bigint, categoryIds: bigint[]): Promise<void>;

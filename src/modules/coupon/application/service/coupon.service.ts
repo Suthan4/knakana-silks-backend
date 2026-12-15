@@ -460,10 +460,9 @@ export class CouponService {
 
     // Check FIRST_TIME buyers
     if (coupon.userEligibility === CouponUserEligibility.FIRST_TIME) {
-      const orderCount = await this.couponRepository.getUserUsageCount(
-        coupon.id,
-        userId
-      );
+      // FIRST_TIME means the customer has never placed an order, not merely
+      // that they have not redeemed this particular coupon.
+      const orderCount = await this.couponRepository.getUserOrderCount(userId);
       return orderCount === 0;
     }
 

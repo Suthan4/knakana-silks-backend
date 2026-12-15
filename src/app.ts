@@ -37,6 +37,7 @@ import stockRoutes from "./modules/stock/presentation/routes/stock.routes.js";
 import reviewRoutes from "./modules/review/presentation/routes/review.routes.js";
 import imageCompressionSettingsRoutes from "./modules/image-compression-settings/presentation/image-compression-settings.routes.js";
 import gstSettingsRoutes from "./modules/gst-settings/presentation/gst-settings.routes.js";
+import leadRoutes from "./modules/lead-capture/presentation/lead.routes.js";
 import { httpLoggerMiddleware } from "./shared/middleware/http-logger.middleware.js";
 import { metricsHandler, metricsMiddleware } from "./shared/middleware/metrics.middleware.js";
 
@@ -135,6 +136,7 @@ app.options("*", cors(corsOptions));
   app.use("/api", reviewRoutes);
   app.use("/api", imageCompressionSettingsRoutes);
   app.use("/api", gstSettingsRoutes);
+  app.use("/api", leadRoutes);
 
   /* --------------------------------------------------
    * Health check
