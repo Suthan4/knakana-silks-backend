@@ -117,6 +117,14 @@ export class LeadAutomationWorker {
 
     for (const reminder of reminders) {
       try {
+        if (reminder.expiresAt <= new Date()) {
+          await this.prisma.abandonedCartReminder.updateMany({
+            where: { id: reminder.id, status: "SCHEDULED" },
+            data: { status: "EXPIRED" },
+          });
+          continue;
+        }
+
         const claimed = await this.prisma.abandonedCartReminder.updateMany({
           where: { id: reminder.id, status: "SCHEDULED" },
           data: { status: "QUEUED" },
