@@ -172,6 +172,10 @@ export class CouponRepository implements ICouponRepository {
     });
   }
 
+  async getUserOrderCount(userId: bigint): Promise<number> {
+    return this.prisma.order.count({ where: { userId } });
+  }
+
   async getUserUsageCount(couponId: bigint, userId: bigint): Promise<number> {
     return this.prisma.order.count({
       where: {
