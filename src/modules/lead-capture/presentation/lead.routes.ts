@@ -264,6 +264,7 @@ router.post("/cart-recovery", publicLimiter, async (req: Request, res: Response)
     const token = randomUUID();
     const normalizedEmail = data.email.toLowerCase();
     await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${normalizedEmail}))`;
       // Keep at most one pending cart reminder per email. A newer opt-in
       // refreshes the snapshot and invalidates the older recovery link.
       const previous = await tx.abandonedCartReminder.findMany({
@@ -427,7 +428,11 @@ router.post("/marketing/first-order-offer/claim", publicLimiter, async (req: Req
       );
       return true;
     });
-    res.status(201).json({ success: true, message: claim ? "Your offer has been sent to your email." : "This offer has already been requested for that email." });
+    if (!claim) {
+      res.status(409).json({ success: false, message: "This offer has already been requested for that email." });
+      return;
+    }
+    res.status(202).json({ success: true, message: "Your offer email has been queued." });
   } catch (error) {
     console.error("Unable to claim first-order offer", error);
     res.status(500).json({ success: false, message: "Unable to send the offer right now." });
