@@ -235,7 +235,7 @@ router.post("/cart-recovery", publicLimiter, async (req: Request, res: Response)
       select: { id: true, name: true, slug: true, sellingPrice: true, media: { where: { type: "IMAGE", isActive: true }, orderBy: { order: "asc" }, take: 1, select: { url: true } } },
     });
     const productMap = new Map(products.map((product) => [product.id.toString(), product]));
-    const snapshot: Array<Record<string, unknown>> = [];
+    const snapshot: Array<Record<string, string | number | null>> = [];
     for (const item of data.cartItems) {
       const product = productMap.get(item.productId);
       if (!product) continue;
