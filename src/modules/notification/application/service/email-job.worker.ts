@@ -114,7 +114,7 @@ export class EmailJobWorker {
           WHERE "id" = ${job.id} AND "status" = 'PROCESSING'
         `;
 
-        const availabilityMatch = job.subject.match(/^\\[PRODUCT_AVAILABILITY:(\\d+)\\]/);
+        const availabilityMatch = job.subject.match(/^\[PRODUCT_AVAILABILITY:(\d+)\]/);
         if (availabilityMatch) {
           await this.prisma.productAvailabilitySubscription.updateMany({
             where: { id: BigInt(availabilityMatch[1]), status: "QUEUED" },
@@ -122,10 +122,18 @@ export class EmailJobWorker {
           });
         }
 
-        const cartMatch = job.subject.match(/^\\[CART_RECOVERY:([0-9a-f-]{36})\\]/i);
+        const cartMatch = job.subject.match(/^\[CART_RECOVERY:([0-9a-f-]{36})\]/i);
         if (cartMatch) {
           await this.prisma.abandonedCartReminder.updateMany({
             where: { token: cartMatch[1], status: "QUEUED" },
+            data: { status: "SENT", sentAt: new Date() },
+          });
+        }
+
+        const offerMatch = job.subject.match(/^\[FIRST_ORDER_OFFER:(\d+)\]/);
+        if (offerMatch) {
+          await this.prisma.firstOrderOfferClaim.updateMany({
+            where: { id: BigInt(offerMatch[1]), status: "QUEUED" },
             data: { status: "SENT", sentAt: new Date() },
           });
         }
@@ -150,17 +158,25 @@ export class EmailJobWorker {
         `;
 
         if (permanentlyFailed) {
-          const availabilityMatch = job.subject.match(/^\\[PRODUCT_AVAILABILITY:(\\d+)\\]/);
+          const availabilityMatch = job.subject.match(/^\[PRODUCT_AVAILABILITY:(\d+)\]/);
           if (availabilityMatch) {
             await this.prisma.productAvailabilitySubscription.updateMany({
               where: { id: BigInt(availabilityMatch[1]), status: "QUEUED" },
               data: { status: "FAILED" },
             });
           }
-          const cartMatch = job.subject.match(/^\\[CART_RECOVERY:([0-9a-f-]{36})\\]/i);
+          const cartMatch = job.subject.match(/^\[CART_RECOVERY:([0-9a-f-]{36})\]/i);
           if (cartMatch) {
             await this.prisma.abandonedCartReminder.updateMany({
               where: { token: cartMatch[1], status: "QUEUED" },
+              data: { status: "FAILED" },
+            });
+          }
+
+          const offerMatch = job.subject.match(/^\[FIRST_ORDER_OFFER:(\d+)\]/);
+          if (offerMatch) {
+            await this.prisma.firstOrderOfferClaim.updateMany({
+              where: { id: BigInt(offerMatch[1]), status: "QUEUED" },
               data: { status: "FAILED" },
             });
           }
