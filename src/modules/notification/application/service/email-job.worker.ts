@@ -104,7 +104,7 @@ export class EmailJobWorker {
           html: job.html,
         });
 
-        await this.prisma.$executeRaw`
+        const markedSent = await this.prisma.$executeRaw`
           UPDATE "email_jobs"
           SET
             "status" = 'SENT',
@@ -113,6 +113,7 @@ export class EmailJobWorker {
             "last_error" = NULL
           WHERE "id" = ${job.id} AND "status" = 'PROCESSING'
         `;
+        if (markedSent === 0) continue;
 
         const availabilityMatch = job.subject.match(/^\[PRODUCT_AVAILABILITY:(\d+)\]/);
         if (availabilityMatch) {
@@ -147,15 +148,16 @@ export class EmailJobWorker {
         );
         const retryAt = new Date(Date.now() + retryDelayMs);
 
-        await this.prisma.$executeRaw`
+        const retryUpdated = await this.prisma.$executeRaw`
           UPDATE "email_jobs"
           SET
             "status" = ${permanentlyFailed ? "FAILED" : "PENDING"},
             "next_attempt_at" = ${retryAt},
             "locked_at" = NULL,
             "last_error" = ${message.slice(0, 2000)}
-          WHERE "id" = ${job.id}
+          WHERE "id" = ${job.id} AND "status" = 'PROCESSING'
         `;
+        if (retryUpdated === 0) continue;
 
         if (permanentlyFailed) {
           const availabilityMatch = job.subject.match(/^\[PRODUCT_AVAILABILITY:(\d+)\]/);
