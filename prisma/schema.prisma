@@ -1342,3 +1342,80 @@ model GstSetting {
 
   @@map("gst_settings")
 }
+
+
+// Lead capture records are retained independently from customer accounts.
+model WebsiteLead {
+  id          BigInt   @id @default(autoincrement())
+  name        String?  @db.VarChar(80)
+  phone       String?  @db.VarChar(24)
+  email       String?  @db.VarChar(254)
+  interest    String   @default("Personal saree assistance") @db.VarChar(80)
+  message     String?  @db.VarChar(1000)
+  source      String   @default("website") @db.VarChar(80)
+  pageUrl     String?  @db.VarChar(500)
+  consent     Boolean  @default(true)
+  leadType    String   @default("GENERAL") @db.VarChar(40)
+  productId   BigInt?
+  variantId   BigInt?
+  productSlug String?  @db.VarChar(180)
+  categorySlug String? @db.VarChar(120)
+  productName String?  @db.VarChar(180)
+  cartSnapshot Json?
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([createdAt])
+  @@index([leadType, createdAt])
+  @@index([productId, variantId])
+  @@map("website_leads")
+}
+
+model ProductAvailabilitySubscription {
+  id          BigInt    @id @default(autoincrement())
+  productId   BigInt
+  variantId   BigInt?
+  productSlug String    @db.VarChar(180)
+  categorySlug String? @db.VarChar(120)
+  productName String    @db.VarChar(180)
+  email       String    @db.VarChar(254)
+  phone       String?   @db.VarChar(24)
+  consent     Boolean   @default(true)
+  status      String    @default("ACTIVE") @db.VarChar(20)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  notifiedAt  DateTime? @db.Timestamptz(6)
+
+  @@index([productId, variantId, status])
+  @@index([email, status])
+  @@map("product_availability_subscriptions")
+}
+
+model AbandonedCartReminder {
+  id           BigInt   @id @default(autoincrement())
+  token        String   @unique @db.VarChar(36)
+  email        String   @db.VarChar(254)
+  name         String?  @db.VarChar(80)
+  cartSnapshot Json
+  status       String   @default("SCHEDULED") @db.VarChar(20)
+  scheduledFor DateTime @db.Timestamptz(6)
+  emailJobId   BigInt?
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+  sentAt       DateTime? @db.Timestamptz(6)
+
+  @@index([email, status])
+  @@index([status, scheduledFor])
+  @@map("abandoned_cart_reminders")
+}
+
+model FirstOrderOfferClaim {
+  id         BigInt    @id @default(autoincrement())
+  email      String    @db.VarChar(254)
+  couponId   BigInt
+  couponCode String    @db.VarChar(80)
+  status     String    @default("QUEUED") @db.VarChar(20)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+  sentAt     DateTime? @db.Timestamptz(6)
+
+  @@unique([email, couponId])
+  @@index([status, createdAt])
+  @@map("first_order_offer_claims")
+}
