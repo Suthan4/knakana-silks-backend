@@ -913,6 +913,30 @@ console.log("✅ Shiprocket createOrder response:", JSON.stringify(shiprocketOrd
     // Get complete order
     const completeOrder = await this.orderRepository.findById(order.id);
 
+    // A successful order converts the customer's active cart reminder.
+    // Cancel both PENDING and in-flight PROCESSING outbox jobs; the worker
+    // checks job status before delivery so cancelled reminders are skipped.
+    if (completeOrder?.user?.email) {
+      const recoveryEmail = completeOrder.user.email.trim().toLowerCase();
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          await tx.abandonedCartReminder.updateMany({
+            where: { email: recoveryEmail, status: "SCHEDULED" },
+            data: { status: "CONVERTED" },
+          });
+          await tx.$executeRaw`
+            UPDATE "email_jobs"
+            SET "status" = 'CANCELLED', "locked_at" = NULL
+            WHERE LOWER("recipient") = ${recoveryEmail}
+              AND "subject" LIKE '[CART_RECOVERY:%'
+              AND "status" IN ('PENDING', 'PROCESSING')
+          `;
+        });
+      } catch (recoveryError) {
+        console.error("Unable to cancel cart reminders after purchase", recoveryError);
+      }
+    }
+
     console.log(`✅ Order created: ${order.orderNumber} (Shiprocket order created, AWB pending)`);
 
     // Send email
