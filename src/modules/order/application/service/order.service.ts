@@ -933,8 +933,8 @@ console.log("✅ Shiprocket createOrder response:", JSON.stringify(shiprocketOrd
         .filter((id): id is bigint => id !== null);
       if (queuedEmailJobIds.length > 0) {
         await this.prisma.emailJob.updateMany({
-          where: { id: { in: queuedEmailJobIds }, status: "PENDING" },
-          data: { status: "CANCELLED" },
+          where: { id: { in: queuedEmailJobIds }, status: { in: ["PENDING", "PROCESSING"] } },
+          data: { status: "CANCELLED", lockedAt: null },
         });
       }
     }
