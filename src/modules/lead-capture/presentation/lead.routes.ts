@@ -349,11 +349,35 @@ router.post("/cart-recovery/:token/restore", publicLimiter, async (req: Request,
       res.status(404).json({ success: false, message: "This cart recovery link has expired or is no longer available." });
       return;
     }
-    await prisma.abandonedCartReminder.updateMany({
-      where: { token, status: { in: ["SCHEDULED", "QUEUED", "SENT"] } },
-      data: { status: "RESTORED" },
+
+    const restored = await prisma.$transaction(async (tx) => {
+      const result = await tx.abandonedCartReminder.updateMany({
+        where: {
+          id: reminder.id,
+          status: { in: ["SCHEDULED", "QUEUED", "SENT"] },
+          expiresAt: { gt: new Date() },
+        },
+        data: { status: "RESTORED" },
+      });
+      if (result.count !== 1) return false;
+
+      if (reminder.emailJobId) {
+        await tx.emailJob.updateMany({
+          where: {
+            id: reminder.emailJobId,
+            status: { in: ["PENDING", "PROCESSING"] },
+          },
+          data: { status: "CANCELLED", lockedAt: null },
+        });
+      }
+      return true;
     });
-    res.json({ success: true, message: "Your saved cart is ready to restore." });
+
+    if (!restored) {
+      res.status(409).json({ success: false, message: "This cart recovery link has already been used." });
+      return;
+    }
+    res.json({ success: true, message: "Your saved cart has been restored." });
   } catch (error) {
     console.error("Unable to mark saved cart as restored", error);
     res.status(500).json({ success: false, message: "Unable to restore this cart." });
