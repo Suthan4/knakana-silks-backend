@@ -92,21 +92,52 @@ export class EmailJobWorker {
 
     for (const job of jobs) {
       try {
+        const currentJob = await this.prisma.emailJob.findUnique({
+          where: { id: job.id },
+          select: { status: true },
+        });
+        if (currentJob?.status !== "PROCESSING") continue;
+
         await this.emailService.sendEmail({
           to: job.recipient,
           subject: job.subject,
           html: job.html,
         });
 
-        await this.prisma.$executeRaw`
+        const markedSent = await this.prisma.$executeRaw`
           UPDATE "email_jobs"
           SET
             "status" = 'SENT',
             "sent_at" = NOW(),
             "locked_at" = NULL,
             "last_error" = NULL
-          WHERE "id" = ${job.id}
+          WHERE "id" = ${job.id} AND "status" = 'PROCESSING'
         `;
+        if (markedSent === 0) continue;
+
+        const availabilityMatch = job.subject.match(/^\[PRODUCT_AVAILABILITY:(\d+)\]/);
+        if (availabilityMatch) {
+          await this.prisma.productAvailabilitySubscription.updateMany({
+            where: { id: BigInt(availabilityMatch[1]), status: "QUEUED" },
+            data: { status: "NOTIFIED", notifiedAt: new Date() },
+          });
+        }
+
+        const cartMatch = job.subject.match(/^\[CART_RECOVERY:([0-9a-f-]{36})\]/i);
+        if (cartMatch) {
+          await this.prisma.abandonedCartReminder.updateMany({
+            where: { token: cartMatch[1], status: "QUEUED" },
+            data: { status: "SENT", sentAt: new Date() },
+          });
+        }
+
+        const offerMatch = job.subject.match(/^\[FIRST_ORDER_OFFER:(\d+)\]/);
+        if (offerMatch) {
+          await this.prisma.firstOrderOfferClaim.updateMany({
+            where: { id: BigInt(offerMatch[1]), status: "QUEUED" },
+            data: { status: "SENT", sentAt: new Date() },
+          });
+        }
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unknown email delivery error";
@@ -117,15 +148,41 @@ export class EmailJobWorker {
         );
         const retryAt = new Date(Date.now() + retryDelayMs);
 
-        await this.prisma.$executeRaw`
+        const retryUpdated = await this.prisma.$executeRaw`
           UPDATE "email_jobs"
           SET
             "status" = ${permanentlyFailed ? "FAILED" : "PENDING"},
             "next_attempt_at" = ${retryAt},
             "locked_at" = NULL,
             "last_error" = ${message.slice(0, 2000)}
-          WHERE "id" = ${job.id}
+          WHERE "id" = ${job.id} AND "status" = 'PROCESSING'
         `;
+        if (retryUpdated === 0) continue;
+
+        if (permanentlyFailed) {
+          const availabilityMatch = job.subject.match(/^\[PRODUCT_AVAILABILITY:(\d+)\]/);
+          if (availabilityMatch) {
+            await this.prisma.productAvailabilitySubscription.updateMany({
+              where: { id: BigInt(availabilityMatch[1]), status: "QUEUED" },
+              data: { status: "FAILED" },
+            });
+          }
+          const cartMatch = job.subject.match(/^\[CART_RECOVERY:([0-9a-f-]{36})\]/i);
+          if (cartMatch) {
+            await this.prisma.abandonedCartReminder.updateMany({
+              where: { token: cartMatch[1], status: "QUEUED" },
+              data: { status: "FAILED" },
+            });
+          }
+
+          const offerMatch = job.subject.match(/^\[FIRST_ORDER_OFFER:(\d+)\]/);
+          if (offerMatch) {
+            await this.prisma.firstOrderOfferClaim.updateMany({
+              where: { id: BigInt(offerMatch[1]), status: "QUEUED" },
+              data: { status: "FAILED" },
+            });
+          }
+        }
 
         console.error("[EMAIL_WORKER] Delivery failed", {
           jobId: job.id.toString(),

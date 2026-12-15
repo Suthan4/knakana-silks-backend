@@ -1,0 +1,2 @@
+ALTER TABLE "abandoned_cart_reminders"
+  ADD COLUMN "expiresAt" TIMESTAMPTZ(6) NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '7 days');

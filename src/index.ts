@@ -4,6 +4,7 @@ import { createApp } from "./app.js";
 import { logger } from "./shared/logger/logger.js";
 import { container } from "tsyringe";
 import { EmailJobWorker } from "./modules/notification/application/service/email-job.worker.js";
+import { LeadAutomationWorker } from "./modules/lead-capture/application/lead-automation.worker.js";
 
 (BigInt.prototype as any).toJSON = function () {
   return this.toString();
@@ -21,7 +22,9 @@ const startServer = async () => {
     // Background transactional email delivery. Jobs are already committed to
     // PostgreSQL before the worker reads them, so request APIs never send SMTP.
     const emailJobWorker = container.resolve(EmailJobWorker);
+    const leadAutomationWorker = container.resolve(LeadAutomationWorker);
     emailJobWorker.start();
+    leadAutomationWorker.start();
 
     const server = app.listen(PORT, () => {
       logger.info("Server started", {
@@ -52,7 +55,7 @@ const startServer = async () => {
       }, 10_000);
       forceExitTimer.unref();
 
-      await emailJobWorker.stop();
+      await Promise.all([emailJobWorker.stop(), leadAutomationWorker.stop()]);
       server.close(async () => {
         clearTimeout(forceExitTimer);
         await getPrismaClient.$disconnect();
