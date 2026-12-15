@@ -262,13 +262,47 @@ router.post("/cart-recovery", publicLimiter, async (req: Request, res: Response)
     }
 
     const token = randomUUID();
-    await prisma.abandonedCartReminder.create({
-      data: {
-        token, email: data.email.toLowerCase(), name: data.name || null,
-        cartSnapshot: snapshot, status: "SCHEDULED",
-        scheduledFor: new Date(Date.now() + 60 * 60 * 1000),
-        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-      },
+    const normalizedEmail = data.email.toLowerCase();
+    await prisma.$transaction(async (tx) => {
+      // Keep at most one pending cart reminder per email. A newer opt-in
+      // refreshes the snapshot and invalidates the older recovery link.
+      const previous = await tx.abandonedCartReminder.findMany({
+        where: {
+          email: normalizedEmail,
+          status: { in: ["SCHEDULED", "QUEUED"] },
+        },
+        select: { id: true, emailJobId: true },
+      });
+      if (previous.length > 0) {
+        await tx.abandonedCartReminder.updateMany({
+          where: {
+            id: { in: previous.map((item) => item.id) },
+            status: { in: ["SCHEDULED", "QUEUED"] },
+          },
+          data: { status: "CANCELLED" },
+        });
+        const previousJobIds = previous
+          .map((item) => item.emailJobId)
+          .filter((id): id is bigint => id !== null);
+        if (previousJobIds.length > 0) {
+          await tx.emailJob.updateMany({
+            where: { id: { in: previousJobIds }, status: { in: ["PENDING", "PROCESSING"] } },
+            data: { status: "CANCELLED", lockedAt: null },
+          });
+        }
+      }
+
+      await tx.abandonedCartReminder.create({
+        data: {
+          token,
+          email: normalizedEmail,
+          name: data.name || null,
+          cartSnapshot: snapshot,
+          status: "SCHEDULED",
+          scheduledFor: new Date(Date.now() + 60 * 60 * 1000),
+          expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+        },
+      });
     });
     res.status(201).json({ success: true, message: "We'll send one reminder with your saved cart in about an hour." });
   } catch (error) {
