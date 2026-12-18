@@ -180,6 +180,15 @@ export class CategoryController {
     }
   }
 
+  async getAdminCategoryTree(_req: Request, res: Response) {
+    try {
+      const tree = await this.categoryService.getCategoryTreeAdmin();
+      res.json({ success: true, data: tree });
+    } catch (error: any) {
+      res.status(400).json({ success: false, message: error.message });
+    }
+  }
+
   async getCategoryTree(req: Request, res: Response) {
     try {
       const { id } = req.params;
