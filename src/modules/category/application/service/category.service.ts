@@ -443,6 +443,19 @@ export class CategoryService {
     return this.getCategories(params);
   }
 
+  /** Admin-only hierarchy. Unlike the storefront tree, this includes inactive roots and descendants. */
+  async getCategoryTreeAdmin() {
+    return this.categoryRepository.findAllWithAdminProductCount({
+      skip: 0,
+      take: 100,
+      where: {
+        isRoot: true,
+        parentPlacements: { none: {} },
+      },
+      orderBy: { order: "asc" },
+    });
+  }
+
   async getCategoryTree(id?: string) {
     const cacheKey = CategoryCacheKeys.tree(id);
 
