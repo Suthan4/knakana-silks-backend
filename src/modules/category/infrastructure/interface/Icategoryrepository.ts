@@ -19,6 +19,14 @@ findAllWithActiveProductCount(params: {
     orderBy?: Prisma.CategoryOrderByWithRelationInput;
   }): Promise<Category[]>;
 
+  /** Admin tree includes inactive categories and their placements. */
+  findAllWithAdminProductCount(params: {
+    skip: number;
+    take: number;
+    where?: Prisma.CategoryWhereInput;
+    orderBy?: Prisma.CategoryOrderByWithRelationInput;
+  }): Promise<Category[]>;
+
   count(where?: any): Promise<number>;
 
   /**
