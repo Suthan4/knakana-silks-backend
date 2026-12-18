@@ -17,6 +17,28 @@ declare global {
   }
 }
 
+// Shared legacy module routes (for example /categories and /products) are used
+// by both applications. Select the cookie audience from the trusted frontend
+// origin when the route itself does not declare /admin in its path.
+const ADMIN_FRONTEND_ORIGINS = new Set([
+  "https://admin.kankanasilks.com",
+  "https://qa.admin.kankanasilks.com",
+  "http://localhost:5173",
+  "http://localhost:5174",
+]);
+
+const resolveRequestAudience = (
+  req: Request,
+  audience: "customer" | "admin" | "legacy"
+): "customer" | "admin" => {
+  if (audience !== "legacy") return audience;
+  if (req.path.startsWith("/admin/") || req.path.startsWith("/auth/admin/")) {
+    return "admin";
+  }
+  const origin = req.headers.origin;
+  return origin && ADMIN_FRONTEND_ORIGINS.has(origin) ? "admin" : "customer";
+};
+
 // Authenticate user
 const authenticateWithAudience = (audience: "customer" | "admin" | "legacy") => async (
   req: Request,
@@ -31,13 +53,7 @@ const authenticateWithAudience = (audience: "customer" | "admin" | "legacy") => 
     }
     // Never allow a cookie from the other application to authenticate this request.
     if (!token) {
-      // Legacy shared routes are still used by some admin modules. Resolve the
-      // cookie audience from the route namespace; never fall back across roles.
-      const requestAudience = audience === "legacy"
-        ? (req.path.startsWith("/admin/") || req.path.startsWith("/auth/admin/")
-            ? "admin"
-            : "customer")
-        : audience;
+      const requestAudience = resolveRequestAudience(req, audience);
       const cookieName = requestAudience === "admin" ? "access_token_admin" : "access_token_user";
       if (typeof req.cookies?.[cookieName] === "string") token = req.cookies[cookieName];
     }
@@ -50,9 +66,7 @@ const authenticateWithAudience = (audience: "customer" | "admin" | "legacy") => 
     const authService = container.resolve(AuthService);
     const payload = authService.verifyAccessToken(token);
 
-    const requestAudience = audience === "legacy"
-      ? (req.path.startsWith("/admin/") || req.path.startsWith("/auth/admin/") ? "admin" : "customer")
-      : audience;
+    const requestAudience = resolveRequestAudience(req, audience);
     if (requestAudience === "customer" && payload.role !== UserRole.USER) {
       return res.status(403).json({ success: false, message: "Customer account required." });
     }
