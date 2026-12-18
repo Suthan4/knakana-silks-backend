@@ -34,6 +34,15 @@ router.get("/categories/slug/:slug", publicCatalogLimiter, (req, res) =>
   getCategoryController().getCategoryBySlug(req, res)
 );
 
+// Admin-only tree must include inactive categories so they remain manageable.
+router.get(
+  "/categories/admin/tree",
+  authenticate,
+  adminCatalogReadLimiter,
+  checkPermission("categories", "read"),
+  (req, res) => getCategoryController().getAdminCategoryTree(req, res)
+);
+
 // Admin routes
 router.post(
   "/categories",
