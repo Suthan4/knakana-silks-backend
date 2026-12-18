@@ -123,6 +123,55 @@ async findAllWithActiveProductCount(params: {
     });
   }
 
+  /** Admin hierarchy: include inactive children at every level. */
+  async findAllWithAdminProductCount(params: {
+    skip: number;
+    take: number;
+    where?: Prisma.CategoryWhereInput;
+    orderBy?: Prisma.CategoryOrderByWithRelationInput;
+  }): Promise<Category[]> {
+    return this.prisma.category.findMany({
+      skip: params.skip,
+      take: params.take,
+      where: params.where,
+      orderBy: params.orderBy,
+      include: {
+        parentPlacements: { include: { parent: true } },
+        childPlacements: {
+          orderBy: { order: "asc" },
+          include: {
+            child: {
+              include: {
+                childPlacements: {
+                  orderBy: { order: "asc" },
+                  include: {
+                    child: {
+                      include: {
+                        childPlacements: {
+                          orderBy: { order: "asc" },
+                          include: {
+                            child: {
+                              include: {
+                                _count: { select: { products: true } },
+                              },
+                            },
+                          },
+                        },
+                        _count: { select: { products: true } },
+                      },
+                    },
+                  },
+                },
+                _count: { select: { products: true } },
+              },
+            },
+          },
+        },
+        _count: { select: { products: true } },
+      },
+    });
+  }
+
   async count(where?: any): Promise<number> {
     return this.prisma.category.count({ where });
   }
