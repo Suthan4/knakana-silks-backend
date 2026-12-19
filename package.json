@@ -6,11 +6,11 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "prebuild": "prisma generate",
+    "prebuild": "npm run prisma:generate",
     "build": "node --max-old-space-size=2560 ./node_modules/typescript/bin/tsc && tsc-alias",
     "test": "cross-env NODE_ENV=test tsx --test src/modules/product/application/bulk/__tests__/*.test.ts",
     "start": "node dist/index.js",
-    "prisma:generate": "prisma generate",
+    "prisma:generate": "node -e \"require('node:fs').rmSync('src/generated/prisma', { recursive: true, force: true })\" && prisma generate && node -e \"const fs = require('node:fs'); const dir = 'src/generated/prisma/models'; if (!fs.existsSync(dir) || fs.readdirSync(dir).length === 0) throw new Error('Prisma model files were not generated')\"",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
     "prisma:seed": "tsx prisma/seed.ts"
