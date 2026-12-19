@@ -16,7 +16,7 @@ echo "📥 Installing dependencies..."
 npm install --no-audit --no-fund
 
 echo "🗄 Running Prisma..."
-npx prisma generate
+npm run prisma:generate
 npx prisma migrate deploy
 
 echo "🏗 Building..."
