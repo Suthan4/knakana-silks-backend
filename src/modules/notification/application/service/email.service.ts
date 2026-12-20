@@ -1,4 +1,5 @@
-import { injectable } from "tsyringe";
+import { injectable, inject } from "tsyringe";
+import { PrismaClient, Prisma } from "@/generated/prisma/client.js";
 import { sendSesEmail, type SesAttachment } from "@/modules/notification/infrastructure/ses-email.transport.js";
 
 interface EmailOptions {
@@ -7,28 +8,41 @@ interface EmailOptions {
   html: string;
   text?: string;
   attachments?: SesAttachment[];
+  idempotencyKey?: string;
 }
 
 @injectable()
 export class EmailService {
-  /**
-   * All application emails use Amazon SES in ap-south-1.
-   * The shared database-backed email worker continues to handle retries.
-   */
-  async sendEmail(options: EmailOptions) {
+  constructor(@inject(PrismaClient) private prisma: PrismaClient) {}
+
+  /** Enqueue application emails; the worker is responsible for SES delivery. */
+  async sendEmail(options: EmailOptions, tx?: Prisma.TransactionClient) {
+    const recipient = options.to.trim();
+    // Only callers with a stable business-event identifier should opt into
+    // deduplication. Generic subject-based keys can suppress legitimate repeats.
+    const idempotencyKey = options.idempotencyKey ?? null;
+
+    const database = tx ?? this.prisma;
+    const rows = await database.$queryRaw<Array<{ id: bigint }>>`
+      INSERT INTO "email_jobs" ("recipient", "subject", "html", "text", "attachments", "idempotency_key")
+      VALUES (${recipient}, ${options.subject}, ${options.html}, ${options.text ?? null}, ${options.attachments ? JSON.stringify(options.attachments) : null}::jsonb, ${idempotencyKey})
+      ON CONFLICT ("idempotency_key") DO UPDATE
+        SET "idempotency_key" = EXCLUDED."idempotency_key"
+      RETURNING "id"
+    `;
+    return { queued: true, jobId: rows[0]?.id?.toString() };
+  }
+
+  /** Only the outbox worker may perform external SES delivery. */
+  async sendNow(options: EmailOptions) {
     const messageId = await sendSesEmail({
-      to: options.to,
-      subject: options.subject,
-      html: options.html,
-      text: options.text,
-      attachments: options.attachments,
+      to: options.to, subject: options.subject, html: options.html,
+      text: options.text, attachments: options.attachments,
       from: process.env.SES_NOTIFICATIONS_FROM || process.env.SES_FROM_EMAIL || "notifications@kankanasilks.com",
       replyTo: process.env.SES_REPLY_TO_EMAIL || "support@kankanasilks.com",
     });
-
     return { messageId };
   }
-
   /**
    * Send order confirmation email
    */
@@ -42,7 +56,7 @@ export class EmailService {
       quantity: number;
       price: number;
     }>;
-  }) {
+  }, tx?: Prisma.TransactionClient) {
     const html = `
       <!DOCTYPE html>
       <html>
@@ -102,7 +116,8 @@ export class EmailService {
       to: data.email,
       subject: `Order Confirmation - ${data.orderNumber}`,
       html,
-    });
+      idempotencyKey: `order-confirmation:${data.orderNumber}`,
+    }, tx);
   }
 
   /**
@@ -113,7 +128,7 @@ export class EmailService {
     firstName: string;
     orderNumber: string;
     amount: number;
-  }) {
+  }, tx?: Prisma.TransactionClient) {
     const html = `
       <!DOCTYPE html>
       <html>
@@ -149,7 +164,8 @@ export class EmailService {
       to: data.email,
       subject: `Payment Received - ${data.orderNumber}`,
       html,
-    });
+      idempotencyKey: `payment-success:${data.orderNumber}`,
+    }, tx);
   }
 
   /**
@@ -214,6 +230,7 @@ export class EmailService {
       to: data.email,
       subject: `Order Shipped - ${data.orderNumber}`,
       html,
+      idempotencyKey: `order-shipped:${data.orderNumber}`,
     });
   }
 
@@ -256,6 +273,7 @@ export class EmailService {
       to: data.email,
       subject: `Order Delivered - ${data.orderNumber}`,
       html,
+      idempotencyKey: `order-delivered:${data.orderNumber}`,
     });
   }
 
@@ -382,6 +400,7 @@ export class EmailService {
       to: data.email,
       subject: `Order Cancelled - ${data.orderNumber}`,
       html,
+      idempotencyKey: `order-cancelled:${data.orderNumber}`,
     });
   }
 }
