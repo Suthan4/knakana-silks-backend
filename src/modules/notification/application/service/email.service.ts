@@ -17,10 +17,6 @@ export class EmailService {
 
   /** Enqueue application emails; the worker is responsible for SES delivery. */
   async sendEmail(options: EmailOptions, tx?: Prisma.TransactionClient) {
-    if (options.attachments?.length) {
-      throw new Error("Email attachments are not supported by the queued email outbox yet.");
-    }
-
     const recipient = options.to.trim();
     // Only callers with a stable business-event identifier should opt into
     // deduplication. Generic subject-based keys can suppress legitimate repeats.
@@ -28,8 +24,8 @@ export class EmailService {
 
     const database = tx ?? this.prisma;
     const rows = await database.$queryRaw<Array<{ id: bigint }>>`
-      INSERT INTO "email_jobs" ("recipient", "subject", "html", "text", "idempotency_key")
-      VALUES (${recipient}, ${options.subject}, ${options.html}, ${options.text ?? null}, ${idempotencyKey})
+      INSERT INTO "email_jobs" ("recipient", "subject", "html", "text", "attachments", "idempotency_key")
+      VALUES (${recipient}, ${options.subject}, ${options.html}, ${options.text ?? null}, ${options.attachments ? JSON.stringify(options.attachments) : null}::jsonb, ${idempotencyKey})
       ON CONFLICT ("idempotency_key") DO UPDATE
         SET "idempotency_key" = EXCLUDED."idempotency_key"
       RETURNING "id"
