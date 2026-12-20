@@ -24,7 +24,7 @@ export const CacheKeys = {
   product: {
     detail: (id: string | number | bigint) => `product:detail:${id.toString()}`,
     detailBySlug: (slug: string) => `product:slug:${slug}`,
-    list: (params?: Record<string, unknown>) => {
+    list: (params?: object) => {
       if (!params) return "product:list:all";
       // Include every listing filter in the key to prevent cross-filter cache collisions.
       const normalized = Object.fromEntries(
