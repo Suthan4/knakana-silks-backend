@@ -19,6 +19,8 @@ import {
 } from "../product.dto.js";
 import { S3UploadService } from "@/config/s3-upload.js";
 import { revalidateStorefrontProducts } from "@/shared/services/home-revalidation.service.js";
+import { cacheService } from "@/cache/cache.service.js";
+import { CacheKeys, CachePatterns, CacheTTL } from "@/cache/cache.keys.js";
 
 function isTemporaryGoogleMediaUrl(value?: string): boolean {
   return /drive\.google\.com|docs\.google\.com|googleusercontent\.com|\/products\/bulk\/drive-proxy\/|[?&]token=/i.test(
@@ -67,6 +69,17 @@ export class ProductService {
     @inject("S3UploadService") private s3Service: S3UploadService,
     @inject(PrismaClient) private prisma: PrismaClient
   ) {}
+
+  /** Invalidate storefront product and home projections after a successful mutation. */
+  private async invalidateProductCache(productId?: string | bigint, oldSlug?: string, newSlug?: string): Promise<void> {
+    const keys: string[] = [];
+    if (productId !== undefined) keys.push(CacheKeys.product.detail(productId));
+    if (oldSlug) keys.push(CacheKeys.product.detailBySlug(oldSlug));
+    if (newSlug && newSlug !== oldSlug) keys.push(CacheKeys.product.detailBySlug(newSlug));
+    if (keys.length) await cacheService.delMultiple(keys);
+    await cacheService.invalidatePattern(CachePatterns.product.all);
+    await cacheService.invalidatePattern("home:*");
+  }
 
   async createProduct(data: CreateProductDTO): Promise<Product | null> {
     try {
@@ -348,6 +361,7 @@ export class ProductService {
         return await this.productRepository.findById(product.id, tx);
       });
 
+      await this.invalidateProductCache(createdProduct?.id);
       void revalidateStorefrontProducts();
       return createdProduct;
     } catch (error) {
@@ -835,6 +849,7 @@ export class ProductService {
         console.error("Product media replacement cleanup failed:", { key, cleanupError });
       }
     }
+    await this.invalidateProductCache(productId, updatedProduct.slug);
     void revalidateStorefrontProducts();
     return updatedProduct;
   }
@@ -1141,6 +1156,7 @@ export class ProductService {
       return (await this.productRepository.findById(productId, tx)) as Product;
     })) as Product;
 
+    await this.invalidateProductCache(productId, patchedProduct.slug);
     void revalidateStorefrontProducts();
     return patchedProduct;
   }
@@ -1170,13 +1186,19 @@ export class ProductService {
     }
 
     await this.productRepository.delete(BigInt(id));
+    await this.invalidateProductCache(BigInt(id), product.slug);
     void revalidateStorefrontProducts();
   }
 
   async getProduct(id: string) {
-    const product = await this.productRepository.findById(BigInt(id));
-    if (!product) throw new NotFoundError("Product not found");
-    return product;
+    const cacheKey = CacheKeys.product.detail(id);
+    const result = await cacheService.getOrSetWithMeta(cacheKey, async () => {
+      const product = await this.productRepository.findById(BigInt(id));
+      if (!product) throw new NotFoundError("Product not found");
+      return product;
+    }, CacheTTL.product.detail);
+    console.info("[CACHE][PRODUCT_DETAIL]", { key: cacheKey, cache: result.source });
+    return result.data;
   }
 
   async getAdminProduct(id: string) {
@@ -1186,6 +1208,8 @@ export class ProductService {
   }
 
   async getProductBySlug(slug: string) {
+    const cacheKey = CacheKeys.product.detailBySlug(slug);
+    const result = await cacheService.getOrSetWithMeta(cacheKey, async () => {
     const product = await this.productRepository.findBySlug(slug);
     if (!product) {
       throw new NotFoundError("Product not found");
@@ -1223,9 +1247,45 @@ export class ProductService {
     });
 
     return { ...product, variants: normalizedVariants };
+    }, CacheTTL.product.detail);
+    console.info("[CACHE][PRODUCT_DETAIL_BY_SLUG]", { key: cacheKey, cache: result.source });
+    return result.data;
   }
 
   async getProducts(params: {
+    page: number;
+    limit: number;
+    search?: string;
+    categorySlug?: string;
+    categoryId?: string;
+    categoryIds?: string[];
+    isActive?: boolean;
+    hasVariants?: boolean;
+    minPrice?: number;
+    maxPrice?: number;
+    sortBy?: "createdAt" | "price" | "name" | "popularity";
+    sortOrder?: "asc" | "desc";
+    color?: string;
+    fabric?: string[];
+    size?: string;
+    artisan?: string;
+    inStock?: boolean;
+  }) {
+    const cacheKey = CacheKeys.product.list(params);
+    const result = await cacheService.getOrSetWithMeta(
+      cacheKey,
+      () => this.fetchProductsFromDatabase(params),
+      CacheTTL.product.list,
+    );
+    console.info("[CACHE][PRODUCT_LIST]", {
+      key: cacheKey,
+      cache: result.source,
+      count: result.data.products.length,
+    });
+    return result.data;
+  }
+
+  private async fetchProductsFromDatabase(params: {
     page: number;
     limit: number;
     search?: string;
@@ -1507,7 +1567,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       );
     }
 
-    return this.productRepository.updateStock(
+    const result = await this.productRepository.updateStock(
       BigInt(productId),
       variantId ? BigInt(variantId) : null,
       BigInt(warehouseId),
@@ -1515,6 +1575,8 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       lowStockThreshold,
       reason
     );
+    await this.invalidateProductCache(BigInt(productId), product.slug);
+    return result;
   }
 
   // Specification methods
@@ -1523,19 +1585,34 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
     if (!product) {
       throw new NotFoundError("Product not found");
     }
-    return this.productRepository.addSpecification(
+    const result = await this.productRepository.addSpecification(
       BigInt(productId),
       key,
       value
     );
+    await this.invalidateProductCache(BigInt(productId), product.slug);
+    return result;
   }
 
   async updateSpecification(id: string, value: string) {
-    return this.productRepository.updateSpecification(BigInt(id), value);
+    const specification = await this.prisma.specification.findUnique({
+      where: { id: BigInt(id) },
+      include: { product: { select: { slug: true } } },
+    });
+    if (!specification) throw new NotFoundError("Product specification not found");
+    const result = await this.productRepository.updateSpecification(BigInt(id), value);
+    await this.invalidateProductCache(specification.productId, specification.product.slug);
+    return result;
   }
 
   async deleteSpecification(id: string) {
+    const specification = await this.prisma.specification.findUnique({
+      where: { id: BigInt(id) },
+      include: { product: { select: { slug: true } } },
+    });
+    if (!specification) throw new NotFoundError("Product specification not found");
     await this.productRepository.deleteSpecification(BigInt(id));
+    await this.invalidateProductCache(specification.productId, specification.product.slug);
   }
 
   // Product Media methods
@@ -1564,10 +1641,12 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       throw new NotFoundError("Product not found");
     }
 
-    return this.productRepository.addMedia(BigInt(productId), {
+    const result = await this.productRepository.addMedia(BigInt(productId), {
       ...data,
       fileSize: data.fileSize ? BigInt(data.fileSize) : undefined,
     });
+    await this.invalidateProductCache(BigInt(productId), product.slug);
+    return result;
   }
 
   private async deleteMediaObjectIfUnreferenced(media: {
@@ -1624,6 +1703,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
 
     const updatedProduct = await this.productRepository.findByIdAdmin(productIdBigInt);
     if (!updatedProduct) throw new NotFoundError("Product not found after media deletion.");
+    await this.invalidateProductCache(productIdBigInt, updatedProduct.slug);
     return updatedProduct;
   }
 
@@ -1744,6 +1824,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       );
     }
 
+    await this.invalidateProductCache(BigInt(productId), product.slug);
     return variant;
   }
 
@@ -1781,14 +1862,18 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       }
     }
 
-    return await this.productRepository.updateVariant(BigInt(id), {
+    const updatedVariant = await this.productRepository.updateVariant(BigInt(id), {
       ...data,
       volumetricWeight,
     });
+    await this.invalidateProductCache(variant.productId);
+    return updatedVariant;
   }
 
   async deleteVariant(id: string) {
+    const variant = await this.productRepository.findVariantById(BigInt(id));
     await this.productRepository.deleteVariant(BigInt(id));
+    if (variant) await this.invalidateProductCache(variant.productId);
   }
 
   async getVariant(id: string): Promise<ProductVariant> {
@@ -1827,10 +1912,12 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       throw new NotFoundError("Variant not found");
     }
 
-    return this.productRepository.addVariantMedia(BigInt(variantId), {
+    const result = await this.productRepository.addVariantMedia(BigInt(variantId), {
       ...data,
       fileSize: data.fileSize ? BigInt(data.fileSize) : undefined,
     });
+    await this.invalidateProductCache(variant.productId);
+    return result;
   }
 
   async deleteVariantMedia(productId: string, variantId: string, mediaId: string) {
@@ -1860,6 +1947,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
 
     const updatedProduct = await this.productRepository.findByIdAdmin(productIdBigInt);
     if (!updatedProduct) throw new NotFoundError("Product not found after variant media deletion.");
+    await this.invalidateProductCache(productIdBigInt, updatedProduct.slug);
     return updatedProduct;
   }
 
@@ -1885,7 +1973,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       throw new ValidationError("The parent product must be one of the selected products");
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const selected = await tx.product.findMany({
         where: { id: { in: ids } },
         include: {
@@ -2159,6 +2247,8 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
         variantsCreated: selected.length,
       };
     }, { timeout: 30000 });
+    await this.invalidateProductCache();
+    return result;
   }
 
 
@@ -2180,7 +2270,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
     }
     if (!value) throw new ValidationError("Variant value is required");
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const [parent, source] = await Promise.all([
         tx.product.findUnique({
           where: { id: parentId },
@@ -2337,6 +2427,8 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
         reusedSku: variant.sku,
       };
     }, { timeout: 30000 });
+    await this.invalidateProductCache();
+    return result;
   }
 
   /**
@@ -2355,7 +2447,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
     const name = data.productName.trim();
     if (!name) throw new ValidationError("New simple product name is required");
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const parent = await tx.product.findUnique({
         where: { id: parentId },
         include: {
@@ -2693,11 +2785,13 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
         preservedVariantSku: variant.sku,
       };
     }, { timeout: 30000 });
+    await this.invalidateProductCache();
+    return result;
   }
 
   async bulkUpdateAllowOutOfStockOrders(productIds: string[], allowOutOfStockOrders: boolean) {
     const ids = productIds.map((id) => BigInt(id));
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.product.findMany({
         where: { id: { in: ids } },
         select: { id: true, name: true },
@@ -2713,6 +2807,8 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       });
       return { updatedCount: result.count, allowOutOfStockOrders };
     });
+    await this.invalidateProductCache();
+    return result;
   }
 
   private generateSKU(name: string): string {

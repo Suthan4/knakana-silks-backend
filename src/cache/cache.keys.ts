@@ -24,22 +24,19 @@ export const CacheKeys = {
   product: {
     detail: (id: string | number | bigint) => `product:detail:${id.toString()}`,
     detailBySlug: (slug: string) => `product:slug:${slug}`,
-    list: (params?: {
-      page?: number;
-      limit?: number;
-      categorySlug?: string;
-      search?: string;
-      sortBy?: string;
-      sortOrder?: string;
-    }) => {
-      if (!params) return `product:list:all`;
-      const parts = ["product:list"];
-      if (params.page) parts.push(`page:${params.page}`);
-      if (params.limit) parts.push(`limit:${params.limit}`);
-      if (params.categorySlug) parts.push(`cat:${params.categorySlug}`);
-      if (params.search) parts.push(`search:${params.search}`);
-      if (params.sortBy) parts.push(`sort:${params.sortBy}:${params.sortOrder || "asc"}`);
-      return parts.join(":");
+    list: (params?: object) => {
+      if (!params) return "product:list:all";
+      // Include every listing filter in the key to prevent cross-filter cache collisions.
+      const normalized = Object.fromEntries(
+        Object.entries(params)
+          .filter(([, value]) => value !== undefined)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, value]) => [
+            key,
+            Array.isArray(value) ? [...value].sort() : value,
+          ]),
+      );
+      return `product:list:${encodeURIComponent(JSON.stringify(normalized))}`;
     },
     byCategory: (categorySlug: string) => `product:category:${categorySlug}`,
     stock: (productId: string | number | bigint, warehouseId: string | number | bigint, variantId?: string | number | bigint) => 

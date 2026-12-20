@@ -1,4 +1,5 @@
 import { cacheService } from "@/cache/cache.service.js";
+import { CachePatterns } from "@/cache/cache.keys.js";
 
 /**
  * 📁 Category Module Cache Configuration
@@ -108,6 +109,14 @@ export type CategoryCacheInvalidationListener = (
 export const CategoryCacheModule = {
   listeners: [] as CategoryCacheInvalidationListener[],
 
+  /** Category membership, visibility and hierarchy affect product listings and home projections. */
+  async invalidateProductProjections(): Promise<void> {
+    // Product detail payloads include category data; clear details, slugs and lists together.
+    await cacheService.invalidatePattern(CachePatterns.product.all);
+    await cacheService.invalidatePattern(CachePatterns.home.all);
+  },
+
+
   /**
    * Subscribe an external domain/service to category cache invalidation events
    * (e.g., Product module listening to clear its category-derived caches)
@@ -186,6 +195,7 @@ export const CategoryCacheModule = {
     await this.clearTree();
     await this.clearLists();
     await cacheService.invalidatePattern(CategoryCachePatterns.descendants);
+    await this.invalidateProductProjections();
     await this.notifyListeners({ type: "update", id, slug });
   },
 
@@ -197,6 +207,7 @@ export const CategoryCacheModule = {
     await this.clearTree();
     await this.clearLists();
     await cacheService.invalidatePattern(CategoryCachePatterns.descendants);
+    await this.invalidateProductProjections();
     await this.notifyListeners({ type: "create" });
   },
 
@@ -209,6 +220,7 @@ export const CategoryCacheModule = {
     await this.clearTree();
     await this.clearLists();
     await cacheService.invalidatePattern(CategoryCachePatterns.descendants);
+    await this.invalidateProductProjections();
     await this.notifyListeners({ type: "delete", id, slug });
   },
 
@@ -218,6 +230,7 @@ export const CategoryCacheModule = {
   async onHierarchyChange(): Promise<void> {
     console.log(`🧹 Category hierarchy change - clearing all category cache`);
     await this.clearAll();
+    await this.invalidateProductProjections();
     await this.notifyListeners({ type: "hierarchy_change" });
   },
 };
