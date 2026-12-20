@@ -217,45 +217,42 @@ export class PaymentWebhookController {
       return;
     }
 
-    await this.paymentRepository.update(payment.id, {
-      status: PaymentStatus.REFUNDED,
-      refundAmount: new Decimal(Number(data.amount || 0) / 100),
-    });
-
-    // Full cancellation refunds can move a previously cancelled order into
-    // REFUNDED. Item returns keep the original delivered order status.
-    const refundedOrder = await this.orderRepository.findById(payment.orderId);
-    if (refundedOrder?.status === OrderStatus.CANCELLED) {
-      await this.orderRepository.update(payment.orderId, {
-        status: OrderStatus.REFUNDED,
-      });
-    }
-
-    const matchingReturn = await this.prisma.return.findFirst({
-      where: { razorpayRefundId: data.id },
-      include: { user: true },
-    });
-
-    if (
-      matchingReturn &&
-      matchingReturn.status === ReturnStatus.REFUND_INITIATED
-    ) {
-      await this.prisma.return.update({
-        where: { id: matchingReturn.id },
-        data: { status: ReturnStatus.REFUND_COMPLETED },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: {
+          status: PaymentStatus.REFUNDED,
+          refundAmount: new Decimal(Number(data.amount || 0) / 100),
+        },
       });
 
-      try {
+      const refundedOrder = await tx.order.findUnique({ where: { id: payment.orderId } });
+      if (refundedOrder?.status === OrderStatus.CANCELLED) {
+        await tx.order.update({
+          where: { id: payment.orderId },
+          data: { status: OrderStatus.REFUNDED },
+        });
+      }
+
+      const matchingReturn = await tx.return.findFirst({
+        where: { razorpayRefundId: data.id },
+        include: { user: true },
+      });
+
+      if (matchingReturn && matchingReturn.status === ReturnStatus.REFUND_INITIATED) {
+        await tx.return.update({
+          where: { id: matchingReturn.id },
+          data: { status: ReturnStatus.REFUND_COMPLETED },
+        });
+
         await this.emailService.sendEmail({
           to: matchingReturn.user.email,
           subject: `Refund Completed - ${matchingReturn.returnNumber}`,
+          idempotencyKey: `refund-completed:${data.id}`,
           html: `<p>Your refund for return ${matchingReturn.returnNumber} has been processed.</p><p>Refund amount: ₹${Number(matchingReturn.refundAmount).toFixed(2)}</p>`,
-        });
-      } catch (emailError) {
-        console.error("Refund completion email failed:", emailError);
+        }, tx);
       }
-    }
-
+    });
     console.log("Refund processed by Razorpay:", data.id);
   }
 }
