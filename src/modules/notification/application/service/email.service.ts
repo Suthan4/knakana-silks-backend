@@ -22,10 +22,9 @@ export class EmailService {
     }
 
     const recipient = options.to.trim();
-    // Transactional subjects include the unique order/return reference, making
-    // this a stable fallback key for repeated webhook deliveries.
-    const idempotencyKey = options.idempotencyKey ??
-      `${recipient.toLowerCase()}:${options.subject.trim().toLowerCase()}`;
+    // Only callers with a stable business-event identifier should opt into
+    // deduplication. Generic subject-based keys can suppress legitimate repeats.
+    const idempotencyKey = options.idempotencyKey ?? null;
 
     const rows = await this.prisma.$queryRaw<Array<{ id: bigint }>>`
       INSERT INTO "email_jobs" ("recipient", "subject", "html", "idempotency_key")
