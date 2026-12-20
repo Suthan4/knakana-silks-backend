@@ -19,6 +19,8 @@ import {
 } from "../product.dto.js";
 import { S3UploadService } from "@/config/s3-upload.js";
 import { revalidateStorefrontProducts } from "@/shared/services/home-revalidation.service.js";
+import { cacheService } from "@/cache/cache.service.js";
+import { CacheKeys, CachePatterns, CacheTTL } from "@/cache/cache.keys.js";
 
 function isTemporaryGoogleMediaUrl(value?: string): boolean {
   return /drive\.google\.com|docs\.google\.com|googleusercontent\.com|\/products\/bulk\/drive-proxy\/|[?&]token=/i.test(
@@ -67,6 +69,17 @@ export class ProductService {
     @inject("S3UploadService") private s3Service: S3UploadService,
     @inject(PrismaClient) private prisma: PrismaClient
   ) {}
+
+  /** Invalidate storefront product and home projections after a successful mutation. */
+  private async invalidateProductCache(productId?: string | bigint, oldSlug?: string, newSlug?: string): Promise<void> {
+    const keys: string[] = [];
+    if (productId !== undefined) keys.push(CacheKeys.product.detail(productId));
+    if (oldSlug) keys.push(CacheKeys.product.detailBySlug(oldSlug));
+    if (newSlug && newSlug !== oldSlug) keys.push(CacheKeys.product.detailBySlug(newSlug));
+    if (keys.length) await cacheService.delMultiple(keys);
+    await cacheService.invalidatePattern(CachePatterns.product.all);
+    await cacheService.invalidatePattern("home:*");
+  }
 
   async createProduct(data: CreateProductDTO): Promise<Product | null> {
     try {
@@ -1174,9 +1187,14 @@ export class ProductService {
   }
 
   async getProduct(id: string) {
-    const product = await this.productRepository.findById(BigInt(id));
-    if (!product) throw new NotFoundError("Product not found");
-    return product;
+    const cacheKey = CacheKeys.product.detail(id);
+    const result = await cacheService.getOrSetWithMeta(cacheKey, async () => {
+      const product = await this.productRepository.findById(BigInt(id));
+      if (!product) throw new NotFoundError("Product not found");
+      return product;
+    }, CacheTTL.product.detail);
+    console.info("[CACHE][PRODUCT_DETAIL]", { key: cacheKey, cache: result.source });
+    return result.data;
   }
 
   async getAdminProduct(id: string) {
@@ -1186,6 +1204,8 @@ export class ProductService {
   }
 
   async getProductBySlug(slug: string) {
+    const cacheKey = CacheKeys.product.detailBySlug(slug);
+    const result = await cacheService.getOrSetWithMeta(cacheKey, async () => {
     const product = await this.productRepository.findBySlug(slug);
     if (!product) {
       throw new NotFoundError("Product not found");
@@ -1223,6 +1243,9 @@ export class ProductService {
     });
 
     return { ...product, variants: normalizedVariants };
+    }, CacheTTL.product.detail);
+    console.info("[CACHE][PRODUCT_DETAIL_BY_SLUG]", { key: cacheKey, cache: result.source });
+    return result.data;
   }
 
   async getProducts(params: {
