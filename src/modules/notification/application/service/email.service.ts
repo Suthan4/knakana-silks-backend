@@ -1,4 +1,5 @@
-import { injectable } from "tsyringe";
+import { injectable, inject } from "tsyringe";
+import { PrismaClient } from "@/generated/prisma/client.js";
 import { sendSesEmail, type SesAttachment } from "@/modules/notification/infrastructure/ses-email.transport.js";
 
 interface EmailOptions {
@@ -7,28 +8,39 @@ interface EmailOptions {
   html: string;
   text?: string;
   attachments?: SesAttachment[];
+  idempotencyKey?: string;
 }
 
 @injectable()
 export class EmailService {
-  /**
-   * All application emails use Amazon SES in ap-south-1.
-   * The shared database-backed email worker continues to handle retries.
-   */
+  constructor(@inject(PrismaClient) private prisma: PrismaClient) {}
+
+  /** Enqueue application emails; the worker is responsible for SES delivery. */
   async sendEmail(options: EmailOptions) {
+    if (options.attachments?.length) {
+      throw new Error("Email attachments are not supported by the queued email outbox yet.");
+    }
+
+    const rows = await this.prisma.$queryRaw<Array<{ id: bigint }>>`
+      INSERT INTO "email_jobs" ("recipient", "subject", "html", "idempotency_key")
+      VALUES (${options.to.trim()}, ${options.subject}, ${options.html}, ${options.idempotencyKey ?? null})
+      ON CONFLICT ("idempotency_key") DO UPDATE
+        SET "idempotency_key" = EXCLUDED."idempotency_key"
+      RETURNING "id"
+    `;
+    return { queued: true, jobId: rows[0]?.id?.toString() };
+  }
+
+  /** Only the outbox worker may perform external SES delivery. */
+  async sendNow(options: EmailOptions) {
     const messageId = await sendSesEmail({
-      to: options.to,
-      subject: options.subject,
-      html: options.html,
-      text: options.text,
-      attachments: options.attachments,
+      to: options.to, subject: options.subject, html: options.html,
+      text: options.text, attachments: options.attachments,
       from: process.env.SES_NOTIFICATIONS_FROM || process.env.SES_FROM_EMAIL || "notifications@kankanasilks.com",
       replyTo: process.env.SES_REPLY_TO_EMAIL || "support@kankanasilks.com",
     });
-
     return { messageId };
   }
-
   /**
    * Send order confirmation email
    */
