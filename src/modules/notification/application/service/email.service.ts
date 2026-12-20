@@ -27,8 +27,8 @@ export class EmailService {
     const idempotencyKey = options.idempotencyKey ?? null;
 
     const rows = await this.prisma.$queryRaw<Array<{ id: bigint }>>`
-      INSERT INTO "email_jobs" ("recipient", "subject", "html", "idempotency_key")
-      VALUES (${recipient}, ${options.subject}, ${options.html}, ${idempotencyKey})
+      INSERT INTO "email_jobs" ("recipient", "subject", "html", "text", "idempotency_key")
+      VALUES (${recipient}, ${options.subject}, ${options.html}, ${options.text ?? null}, ${idempotencyKey})
       ON CONFLICT ("idempotency_key") DO UPDATE
         SET "idempotency_key" = EXCLUDED."idempotency_key"
       RETURNING "id"
