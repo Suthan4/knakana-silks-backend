@@ -1,5 +1,5 @@
 import { injectable, inject } from "tsyringe";
-import { PrismaClient } from "@/generated/prisma/client.js";
+import { PrismaClient, Prisma } from "@/generated/prisma/client.js";
 import { sendSesEmail, type SesAttachment } from "@/modules/notification/infrastructure/ses-email.transport.js";
 
 interface EmailOptions {
@@ -16,7 +16,7 @@ export class EmailService {
   constructor(@inject(PrismaClient) private prisma: PrismaClient) {}
 
   /** Enqueue application emails; the worker is responsible for SES delivery. */
-  async sendEmail(options: EmailOptions) {
+  async sendEmail(options: EmailOptions, tx?: Prisma.TransactionClient) {
     if (options.attachments?.length) {
       throw new Error("Email attachments are not supported by the queued email outbox yet.");
     }
@@ -26,7 +26,8 @@ export class EmailService {
     // deduplication. Generic subject-based keys can suppress legitimate repeats.
     const idempotencyKey = options.idempotencyKey ?? null;
 
-    const rows = await this.prisma.$queryRaw<Array<{ id: bigint }>>`
+    const database = tx ?? this.prisma;
+    const rows = await database.$queryRaw<Array<{ id: bigint }>>`
       INSERT INTO "email_jobs" ("recipient", "subject", "html", "text", "idempotency_key")
       VALUES (${recipient}, ${options.subject}, ${options.html}, ${options.text ?? null}, ${idempotencyKey})
       ON CONFLICT ("idempotency_key") DO UPDATE
@@ -59,7 +60,7 @@ export class EmailService {
       quantity: number;
       price: number;
     }>;
-  }) {
+  }, tx?: Prisma.TransactionClient) {
     const html = `
       <!DOCTYPE html>
       <html>
@@ -120,7 +121,7 @@ export class EmailService {
       subject: `Order Confirmation - ${data.orderNumber}`,
       html,
       idempotencyKey: `order-confirmation:${data.orderNumber}`,
-    });
+    }, tx);
   }
 
   /**
@@ -131,7 +132,7 @@ export class EmailService {
     firstName: string;
     orderNumber: string;
     amount: number;
-  }) {
+  }, tx?: Prisma.TransactionClient) {
     const html = `
       <!DOCTYPE html>
       <html>
@@ -168,7 +169,7 @@ export class EmailService {
       subject: `Payment Received - ${data.orderNumber}`,
       html,
       idempotencyKey: `payment-success:${data.orderNumber}`,
-    });
+    }, tx);
   }
 
   /**
