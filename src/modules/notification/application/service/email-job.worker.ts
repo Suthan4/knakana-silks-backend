@@ -7,6 +7,7 @@ interface ClaimedEmailJob {
   recipient: string;
   subject: string;
   html: string;
+  text: string | null;
   attempts: number;
 }
 
@@ -84,7 +85,7 @@ export class EmailJobWorker {
         "locked_at" = NOW()
       FROM candidates
       WHERE jobs."id" = candidates."id"
-      RETURNING jobs."id", jobs."recipient", jobs."subject", jobs."html", jobs."attempts"
+      RETURNING jobs."id", jobs."recipient", jobs."subject", jobs."html", jobs."text", jobs."attempts"
     `;
   }
 
@@ -97,6 +98,7 @@ export class EmailJobWorker {
           to: job.recipient,
           subject: job.subject,
           html: job.html,
+          text: job.text ?? undefined,
         });
 
         const markedSent = await this.prisma.$executeRaw`
