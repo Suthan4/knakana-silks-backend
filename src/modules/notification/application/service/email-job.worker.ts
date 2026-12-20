@@ -66,6 +66,17 @@ export class EmailJobWorker {
     // A single PostgreSQL statement atomically claims jobs with SKIP LOCKED.
     // Avoid an interactive Prisma transaction for a single statement: transaction
     // startup can fail with P2028 when the connection pool is under pressure.
+    // Jobs that expired after their final claim must become terminal failures.
+    // Never reclaim and send them beyond the configured retry budget.
+    await this.prisma.$executeRaw`
+      UPDATE "email_jobs"
+      SET "status" = 'FAILED',
+          "locked_at" = NULL,
+          "last_error" = COALESCE("last_error", 'Worker lease expired after final attempt')
+      WHERE "status" = 'PROCESSING'
+        AND "locked_at" < NOW() - INTERVAL '10 minutes'
+        AND "attempts" >= ${this.maxAttempts}
+    `;
     return this.prisma.$queryRaw<ClaimedEmailJob[]>`
       WITH candidates AS (
         SELECT "id"
@@ -73,7 +84,7 @@ export class EmailJobWorker {
         WHERE
           ("status" = 'PENDING' AND "next_attempt_at" <= NOW())
           OR
-          ("status" = 'PROCESSING' AND "locked_at" < NOW() - INTERVAL '10 minutes')
+          ("status" = 'PROCESSING' AND "locked_at" < NOW() - INTERVAL '10 minutes' AND "attempts" < ${this.maxAttempts})
         ORDER BY "created_at" ASC
         LIMIT ${this.batchSize}
         FOR UPDATE SKIP LOCKED
