@@ -1585,19 +1585,34 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
     if (!product) {
       throw new NotFoundError("Product not found");
     }
-    return this.productRepository.addSpecification(
+    const result = await this.productRepository.addSpecification(
       BigInt(productId),
       key,
       value
     );
+    await this.invalidateProductCache(BigInt(productId), product.slug);
+    return result;
   }
 
   async updateSpecification(id: string, value: string) {
-    return this.productRepository.updateSpecification(BigInt(id), value);
+    const specification = await this.prisma.specification.findUnique({
+      where: { id: BigInt(id) },
+      include: { product: { select: { slug: true } } },
+    });
+    if (!specification) throw new NotFoundError("Product specification not found");
+    const result = await this.productRepository.updateSpecification(BigInt(id), value);
+    await this.invalidateProductCache(specification.productId, specification.product.slug);
+    return result;
   }
 
   async deleteSpecification(id: string) {
+    const specification = await this.prisma.specification.findUnique({
+      where: { id: BigInt(id) },
+      include: { product: { select: { slug: true } } },
+    });
+    if (!specification) throw new NotFoundError("Product specification not found");
     await this.productRepository.deleteSpecification(BigInt(id));
+    await this.invalidateProductCache(specification.productId, specification.product.slug);
   }
 
   // Product Media methods
