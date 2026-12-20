@@ -10,10 +10,22 @@ import {
   IStockRepository,
   StockWithRelations,
 } from "../interface/Istockrepository.js";
+import { cacheService } from "@/cache/cache.service.js";
+import { CachePatterns } from "@/cache/cache.keys.js";
 
 @injectable()
 export class StockRepository implements IStockRepository {
   constructor(@inject(PrismaClient) private prisma: PrismaClient) {}
+
+  /** Keep storefront product projections coherent for every repository-level stock write. */
+  private async invalidateProductCache(productIds: Iterable<bigint>): Promise<void> {
+    const ids = [...new Set([...productIds].map((id) => id.toString()))];
+    for (const id of ids) await cacheService.del(`product:detail:${id}`);
+    if (ids.length) {
+      await cacheService.invalidatePattern(CachePatterns.product.all);
+      await cacheService.invalidatePattern(CachePatterns.home.all);
+    }
+  }
 
   /**
    * Find stock by ID with all relations
@@ -186,7 +198,7 @@ export class StockRepository implements IStockRepository {
     quantity: number;
     lowStockThreshold?: number;
   }): Promise<Stock> {
-    return this.prisma.stock.create({
+    const stock = await this.prisma.stock.create({
       data: {
         productId: data.productId,
         variantId: data.variantId ?? null,
@@ -195,6 +207,8 @@ export class StockRepository implements IStockRepository {
         lowStockThreshold: data.lowStockThreshold ?? 10,
       },
     });
+    await this.invalidateProductCache([stock.productId]);
+    return stock;
   }
 
   /**
@@ -204,22 +218,22 @@ export class StockRepository implements IStockRepository {
     id: bigint,
     data: Prisma.StockUpdateInput | Prisma.StockUncheckedUpdateInput
   ): Promise<Stock> {
-    return this.prisma.stock.update({
-      where: { id },
-      data,
-    });
+    const previous = await this.prisma.stock.findUnique({ where: { id }, select: { productId: true } });
+    const stock = await this.prisma.stock.update({ where: { id }, data });
+    await this.invalidateProductCache([...(previous ? [previous.productId] : []), stock.productId]);
+    return stock;
   }
 
   /**
    * Update stock quantity directly (convenience method)
    */
   async updateQuantity(id: bigint, quantity: number): Promise<Stock> {
-    return this.prisma.stock.update({
+    const stock = await this.prisma.stock.update({
       where: { id },
-      data: {
-        quantity: Math.max(0, quantity), // Never go below 0
-      },
+      data: { quantity: Math.max(0, quantity) },
     });
+    await this.invalidateProductCache([stock.productId]);
+    return stock;
   }
 
   /**
@@ -255,9 +269,9 @@ export class StockRepository implements IStockRepository {
    * Delete stock record (rarely used)
    */
   async delete(id: bigint): Promise<void> {
-    await this.prisma.stock.delete({
-      where: { id },
-    });
+    const stock = await this.prisma.stock.findUnique({ where: { id }, select: { productId: true } });
+    await this.prisma.stock.delete({ where: { id } });
+    if (stock) await this.invalidateProductCache([stock.productId]);
   }
 
   /**
