@@ -1,6 +1,8 @@
 // src/modules/stock/application/service/stock.management.service.ts
 import { injectable, inject } from "tsyringe";
 import { PrismaClient } from "@/generated/prisma/client.js";
+import { cacheService } from "@/cache/cache.service.js";
+import { CachePatterns } from "@/cache/cache.keys.js";
 import { IStockRepository } from "../infrastructure/interface/Istockrepository.js";
 import { enqueueEmailJobs } from "@/modules/notification/application/service/email-job-queue.service.js";
 import { buildRestockedRequestClosedEmailJobs } from "@/modules/notification/application/service/product-request-email.templates.js";
@@ -87,6 +89,14 @@ export class StockManagementService {
   /**
    * ✅ CORE: Adjust stock with transaction safety
    */
+  /** Invalidate storefront product projections after committed inventory changes. */
+  private async invalidateInventoryCache(productIds: Iterable<bigint>): Promise<void> {
+    const ids = [...new Set([...productIds].map((id) => id.toString()))];
+    if (!ids.length) return;
+    for (const id of ids) await cacheService.del(`product:detail:${id}`);
+    await cacheService.invalidatePattern(CachePatterns.product.all);
+    await cacheService.invalidatePattern(CachePatterns.home.all);
+  }
   async adjustStock(params: StockAdjustmentParams): Promise<void> {
     const {
       productId,
@@ -209,6 +219,7 @@ export class StockManagementService {
         },
       });
     });
+    await this.invalidateInventoryCache([productId]);
   }
 
   /**
@@ -344,6 +355,7 @@ export class StockManagementService {
    * ✅ Reserve stock when order is created (decrease)
    */
   async reserveStockForOrder(orderItems: any[], warehouseId: bigint) {
+    const affectedProductIds = new Set<bigint>();
     // Validate and reserve every line in one transaction. This prevents partial
     // reservations and concurrent orders from consuming the same remaining units.
     await this.prisma.$transaction(async (tx) => {
@@ -366,6 +378,7 @@ export class StockManagementService {
       }
 
       for (const item of grouped.values()) {
+        affectedProductIds.add(item.productId);
         const product = await tx.product.findUnique({
           where: { id: item.productId },
           select: { name: true, isActive: true, allowOutOfStockOrders: true },
@@ -437,6 +450,7 @@ export class StockManagementService {
         });
       }
     });
+    await this.invalidateInventoryCache(affectedProductIds);
 
     console.log(`📦 Reserved stock for order with ${orderItems.length} items`);
   }
