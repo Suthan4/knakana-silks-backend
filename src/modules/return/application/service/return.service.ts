@@ -359,6 +359,7 @@ export class ReturnService {
       await this.emailService.sendEmail({
         to: order.user.email,
         subject: `Return Request Submitted - ${returnNumber}`,
+        idempotencyKey: `return-submitted:${returnNumber}`,
         html: this.getReturnRequestEmailTemplate(
           order.user.firstName,
           returnNumber,
@@ -484,6 +485,7 @@ export class ReturnService {
       await this.emailService.sendEmail({
         to: returnRequest.user.email,
         subject: `Return Approved - ${returnRequest.returnNumber}`,
+        idempotencyKey: `return-approved:${returnRequest.returnNumber}`,
         html: this.getReturnStatusEmailTemplate(
           returnRequest.user.firstName,
           returnRequest.returnNumber,
@@ -528,6 +530,7 @@ export class ReturnService {
       await this.emailService.sendEmail({
         to: returnRequest.user.email,
         subject: `Return Rejected - ${returnRequest.returnNumber}`,
+        idempotencyKey: `return-rejected:${returnRequest.returnNumber}`,
         html: this.getReturnStatusEmailTemplate(
           returnRequest.user.firstName,
           returnRequest.returnNumber,
@@ -873,6 +876,7 @@ async requestMoreMedia(returnId: string, message: string, adminUserId: string) {
     await this.emailService.sendEmail({
       to: returnRequest.user.email,
       subject: `Additional Information Required - Return ${returnRequest.returnNumber}`,
+      idempotencyKey: `return-media-request:${returnRequest.returnNumber}:${Date.now()}`,
       html: this.getMediaRequestEmailTemplate(
         returnRequest.user.firstName,
         returnRequest.returnNumber,
@@ -951,6 +955,7 @@ async addMediaToReturn(
     await this.emailService.sendEmail({
       to: process.env.ADMIN_EMAIL || "admin@kankanasilks.com",
       subject: `New Media Added - Return ${returnRequest.returnNumber}`,
+      idempotencyKey: `return-media-added:${returnRequest.returnNumber}:${currentMediaCount}:${media.length}`,
       html: `
         <p>Customer has uploaded ${media.length} new media file(s) for return ${returnRequest.returnNumber}</p>
         <p><a href="${process.env.ADMIN_PANEL_URL}/returns/${returnId}">Review Now</a></p>
