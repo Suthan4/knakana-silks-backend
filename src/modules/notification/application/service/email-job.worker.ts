@@ -62,29 +62,30 @@ export class EmailJobWorker {
   }
 
   private async claimJobs(): Promise<ClaimedEmailJob[]> {
-    return this.prisma.$transaction(async (tx) => {
-      return tx.$queryRaw<ClaimedEmailJob[]>`
-        WITH candidates AS (
-          SELECT "id"
-          FROM "email_jobs"
-          WHERE
-            ("status" = 'PENDING' AND "next_attempt_at" <= NOW())
-            OR
-            ("status" = 'PROCESSING' AND "locked_at" < NOW() - INTERVAL '10 minutes')
-          ORDER BY "created_at" ASC
-          LIMIT ${this.batchSize}
-          FOR UPDATE SKIP LOCKED
-        )
-        UPDATE "email_jobs" AS jobs
-        SET
-          "status" = 'PROCESSING',
-          "attempts" = jobs."attempts" + 1,
-          "locked_at" = NOW()
-        FROM candidates
-        WHERE jobs."id" = candidates."id"
-        RETURNING jobs."id", jobs."recipient", jobs."subject", jobs."html", jobs."attempts"
-      `;
-    });
+    // A single PostgreSQL statement atomically claims jobs with SKIP LOCKED.
+    // Avoid an interactive Prisma transaction for a single statement: transaction
+    // startup can fail with P2028 when the connection pool is under pressure.
+    return this.prisma.$queryRaw<ClaimedEmailJob[]>`
+      WITH candidates AS (
+        SELECT "id"
+        FROM "email_jobs"
+        WHERE
+          ("status" = 'PENDING' AND "next_attempt_at" <= NOW())
+          OR
+          ("status" = 'PROCESSING' AND "locked_at" < NOW() - INTERVAL '10 minutes')
+        ORDER BY "created_at" ASC
+        LIMIT ${this.batchSize}
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE "email_jobs" AS jobs
+      SET
+        "status" = 'PROCESSING',
+        "attempts" = jobs."attempts" + 1,
+        "locked_at" = NOW()
+      FROM candidates
+      WHERE jobs."id" = candidates."id"
+      RETURNING jobs."id", jobs."recipient", jobs."subject", jobs."html", jobs."attempts"
+    `;
   }
 
   private async processBatch(): Promise<void> {
@@ -92,12 +93,6 @@ export class EmailJobWorker {
 
     for (const job of jobs) {
       try {
-        const currentJob = await this.prisma.emailJob.findUnique({
-          where: { id: job.id },
-          select: { status: true },
-        });
-        if (currentJob?.status !== "PROCESSING") continue;
-
         await this.emailService.sendEmail({
           to: job.recipient,
           subject: job.subject,
@@ -146,7 +141,9 @@ export class EmailJobWorker {
           60 * 60 * 1000,
           15_000 * 2 ** Math.max(0, job.attempts - 1),
         );
-        const retryAt = new Date(Date.now() + retryDelayMs);
+        // Jitter avoids synchronized retry bursts after provider outages.
+        const retryJitterMs = Math.floor(Math.random() * Math.min(10_000, retryDelayMs * 0.2));
+        const retryAt = new Date(Date.now() + retryDelayMs + retryJitterMs);
 
         const retryUpdated = await this.prisma.$executeRaw`
           UPDATE "email_jobs"
