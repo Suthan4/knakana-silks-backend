@@ -1973,7 +1973,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       throw new ValidationError("The parent product must be one of the selected products");
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const selected = await tx.product.findMany({
         where: { id: { in: ids } },
         include: {
@@ -2247,6 +2247,8 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
         variantsCreated: selected.length,
       };
     }, { timeout: 30000 });
+    await this.invalidateProductCache();
+    return result;
   }
 
 
@@ -2268,7 +2270,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
     }
     if (!value) throw new ValidationError("Variant value is required");
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const [parent, source] = await Promise.all([
         tx.product.findUnique({
           where: { id: parentId },
@@ -2425,6 +2427,8 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
         reusedSku: variant.sku,
       };
     }, { timeout: 30000 });
+    await this.invalidateProductCache();
+    return result;
   }
 
   /**
@@ -2443,7 +2447,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
     const name = data.productName.trim();
     if (!name) throw new ValidationError("New simple product name is required");
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const parent = await tx.product.findUnique({
         where: { id: parentId },
         include: {
@@ -2781,11 +2785,13 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
         preservedVariantSku: variant.sku,
       };
     }, { timeout: 30000 });
+    await this.invalidateProductCache();
+    return result;
   }
 
   async bulkUpdateAllowOutOfStockOrders(productIds: string[], allowOutOfStockOrders: boolean) {
     const ids = productIds.map((id) => BigInt(id));
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.product.findMany({
         where: { id: { in: ids } },
         select: { id: true, name: true },
@@ -2801,6 +2807,8 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       });
       return { updatedCount: result.count, allowOutOfStockOrders };
     });
+    await this.invalidateProductCache();
+    return result;
   }
 
   private generateSKU(name: string): string {
