@@ -1567,7 +1567,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       );
     }
 
-    return this.productRepository.updateStock(
+    const result = await this.productRepository.updateStock(
       BigInt(productId),
       variantId ? BigInt(variantId) : null,
       BigInt(warehouseId),
@@ -1575,6 +1575,8 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       lowStockThreshold,
       reason
     );
+    await this.invalidateProductCache(BigInt(productId), product.slug);
+    return result;
   }
 
   // Specification methods
@@ -1624,10 +1626,12 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       throw new NotFoundError("Product not found");
     }
 
-    return this.productRepository.addMedia(BigInt(productId), {
+    const result = await this.productRepository.addMedia(BigInt(productId), {
       ...data,
       fileSize: data.fileSize ? BigInt(data.fileSize) : undefined,
     });
+    await this.invalidateProductCache(BigInt(productId), product.slug);
+    return result;
   }
 
   private async deleteMediaObjectIfUnreferenced(media: {
@@ -1684,6 +1688,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
 
     const updatedProduct = await this.productRepository.findByIdAdmin(productIdBigInt);
     if (!updatedProduct) throw new NotFoundError("Product not found after media deletion.");
+    await this.invalidateProductCache(productIdBigInt, updatedProduct.slug);
     return updatedProduct;
   }
 
@@ -1804,6 +1809,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       );
     }
 
+    await this.invalidateProductCache(BigInt(productId), product.slug);
     return variant;
   }
 
@@ -1841,14 +1847,18 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       }
     }
 
-    return await this.productRepository.updateVariant(BigInt(id), {
+    const updatedVariant = await this.productRepository.updateVariant(BigInt(id), {
       ...data,
       volumetricWeight,
     });
+    await this.invalidateProductCache(variant.productId);
+    return updatedVariant;
   }
 
   async deleteVariant(id: string) {
+    const variant = await this.productRepository.findVariantById(BigInt(id));
     await this.productRepository.deleteVariant(BigInt(id));
+    if (variant) await this.invalidateProductCache(variant.productId);
   }
 
   async getVariant(id: string): Promise<ProductVariant> {
@@ -1887,10 +1897,12 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
       throw new NotFoundError("Variant not found");
     }
 
-    return this.productRepository.addVariantMedia(BigInt(variantId), {
+    const result = await this.productRepository.addVariantMedia(BigInt(variantId), {
       ...data,
       fileSize: data.fileSize ? BigInt(data.fileSize) : undefined,
     });
+    await this.invalidateProductCache(variant.productId);
+    return result;
   }
 
   async deleteVariantMedia(productId: string, variantId: string, mediaId: string) {
@@ -1920,6 +1932,7 @@ async getAdminProducts(params: QueryProductDTO & { categoryIds?: string[] }) {
 
     const updatedProduct = await this.productRepository.findByIdAdmin(productIdBigInt);
     if (!updatedProduct) throw new NotFoundError("Product not found after variant media deletion.");
+    await this.invalidateProductCache(productIdBigInt, updatedProduct.slug);
     return updatedProduct;
   }
 
