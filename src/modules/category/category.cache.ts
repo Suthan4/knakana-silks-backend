@@ -111,8 +111,8 @@ export const CategoryCacheModule = {
 
   /** Category membership, visibility and hierarchy affect product listings and home projections. */
   async invalidateProductProjections(): Promise<void> {
-    await cacheService.invalidatePattern(CachePatterns.product.lists);
-    await cacheService.invalidatePattern(CachePatterns.product.byCategory("*"));
+    // Product detail payloads include category data; clear details, slugs and lists together.
+    await cacheService.invalidatePattern(CachePatterns.product.all);
     await cacheService.invalidatePattern(CachePatterns.home.all);
   },
 
