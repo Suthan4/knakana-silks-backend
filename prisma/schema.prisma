@@ -1299,6 +1299,7 @@ model ImageCompressionSetting {
 model EmailJob {
   id             BigInt    @id @default(autoincrement())
   recipient      String
+  idempotencyKey String?   @unique @map("idempotency_key")
   subject        String
   html           String    @db.Text
   status         String    @default("PENDING") @db.VarChar(20)
