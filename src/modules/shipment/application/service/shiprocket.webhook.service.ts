@@ -404,6 +404,7 @@ export class ShiprocketWebhookService {
             await this.emailService.sendEmail({
               to: order.user.email,
               subject: `Order Out for Delivery - ${order.orderNumber}`,
+              idempotencyKey: `order-out-for-delivery:${order.orderNumber}`,
               html: this.getOutForDeliveryEmailTemplate(
                 order.user.firstName,
                 order.orderNumber,
@@ -424,6 +425,7 @@ export class ShiprocketWebhookService {
             await this.emailService.sendEmail({
               to: order.user.email,
               subject: `Order Cancelled - ${order.orderNumber}`,
+              idempotencyKey: `order-cancelled:${order.orderNumber}`,
               html: this.getCancellationEmailTemplate(
                 order.user.firstName,
                 order.orderNumber,
@@ -436,6 +438,7 @@ export class ShiprocketWebhookService {
             await this.emailService.sendEmail({
               to: order.user.email,
               subject: `Order Returned to Warehouse - ${order.orderNumber}`,
+              idempotencyKey: `order-returned-to-warehouse:${order.orderNumber}`,
               html: `<p>Hi ${order.user.firstName},</p><p>Your shipment for order ${order.orderNumber} was returned to our warehouse by the courier.</p><p>Our team will review the shipment and contact you about next steps. This status does not mean a refund has been completed.</p>`,
             });
             break;
