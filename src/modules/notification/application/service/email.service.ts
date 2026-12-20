@@ -21,9 +21,15 @@ export class EmailService {
       throw new Error("Email attachments are not supported by the queued email outbox yet.");
     }
 
+    const recipient = options.to.trim();
+    // Transactional subjects include the unique order/return reference, making
+    // this a stable fallback key for repeated webhook deliveries.
+    const idempotencyKey = options.idempotencyKey ??
+      `${recipient.toLowerCase()}:${options.subject.trim().toLowerCase()}`;
+
     const rows = await this.prisma.$queryRaw<Array<{ id: bigint }>>`
       INSERT INTO "email_jobs" ("recipient", "subject", "html", "idempotency_key")
-      VALUES (${options.to.trim()}, ${options.subject}, ${options.html}, ${options.idempotencyKey ?? null})
+      VALUES (${recipient}, ${options.subject}, ${options.html}, ${idempotencyKey})
       ON CONFLICT ("idempotency_key") DO UPDATE
         SET "idempotency_key" = EXCLUDED."idempotency_key"
       RETURNING "id"
