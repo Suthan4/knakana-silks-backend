@@ -361,6 +361,7 @@ export class ProductService {
         return await this.productRepository.findById(product.id, tx);
       });
 
+      await this.invalidateProductCache(createdProduct?.id);
       void revalidateStorefrontProducts();
       return createdProduct;
     } catch (error) {
@@ -848,6 +849,7 @@ export class ProductService {
         console.error("Product media replacement cleanup failed:", { key, cleanupError });
       }
     }
+    await this.invalidateProductCache(productId, updatedProduct.slug);
     void revalidateStorefrontProducts();
     return updatedProduct;
   }
@@ -1154,6 +1156,7 @@ export class ProductService {
       return (await this.productRepository.findById(productId, tx)) as Product;
     })) as Product;
 
+    await this.invalidateProductCache(productId, patchedProduct.slug);
     void revalidateStorefrontProducts();
     return patchedProduct;
   }
@@ -1183,6 +1186,7 @@ export class ProductService {
     }
 
     await this.productRepository.delete(BigInt(id));
+    await this.invalidateProductCache(BigInt(id), product.slug);
     void revalidateStorefrontProducts();
   }
 
@@ -1249,6 +1253,39 @@ export class ProductService {
   }
 
   async getProducts(params: {
+    page: number;
+    limit: number;
+    search?: string;
+    categorySlug?: string;
+    categoryId?: string;
+    categoryIds?: string[];
+    isActive?: boolean;
+    hasVariants?: boolean;
+    minPrice?: number;
+    maxPrice?: number;
+    sortBy?: "createdAt" | "price" | "name" | "popularity";
+    sortOrder?: "asc" | "desc";
+    color?: string;
+    fabric?: string[];
+    size?: string;
+    artisan?: string;
+    inStock?: boolean;
+  }) {
+    const cacheKey = CacheKeys.product.list(params);
+    const result = await cacheService.getOrSetWithMeta(
+      cacheKey,
+      () => this.fetchProductsFromDatabase(params),
+      CacheTTL.product.list,
+    );
+    console.info("[CACHE][PRODUCT_LIST]", {
+      key: cacheKey,
+      cache: result.source,
+      count: result.data.products.length,
+    });
+    return result.data;
+  }
+
+  private async fetchProductsFromDatabase(params: {
     page: number;
     limit: number;
     search?: string;
