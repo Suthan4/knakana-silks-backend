@@ -120,6 +120,7 @@ export class EmailService {
       to: data.email,
       subject: `Order Confirmation - ${data.orderNumber}`,
       html,
+      idempotencyKey: `order-confirmation:${data.orderNumber}`,
     });
   }
 
@@ -167,6 +168,7 @@ export class EmailService {
       to: data.email,
       subject: `Payment Received - ${data.orderNumber}`,
       html,
+      idempotencyKey: `payment-success:${data.orderNumber}`,
     });
   }
 
@@ -232,6 +234,7 @@ export class EmailService {
       to: data.email,
       subject: `Order Shipped - ${data.orderNumber}`,
       html,
+      idempotencyKey: `order-shipped:${data.orderNumber}`,
     });
   }
 
@@ -274,6 +277,7 @@ export class EmailService {
       to: data.email,
       subject: `Order Delivered - ${data.orderNumber}`,
       html,
+      idempotencyKey: `order-delivered:${data.orderNumber}`,
     });
   }
 
@@ -400,6 +404,7 @@ export class EmailService {
       to: data.email,
       subject: `Order Cancelled - ${data.orderNumber}`,
       html,
+      idempotencyKey: `order-cancelled:${data.orderNumber}`,
     });
   }
 }
