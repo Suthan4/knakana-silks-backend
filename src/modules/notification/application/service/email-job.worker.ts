@@ -93,7 +93,7 @@ export class EmailJobWorker {
 
     for (const job of jobs) {
       try {
-        await this.emailService.sendEmail({
+        await this.emailService.sendNow({
           to: job.recipient,
           subject: job.subject,
           html: job.html,
