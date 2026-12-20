@@ -117,29 +117,34 @@ export class PaymentWebhookController {
       return;
     }
 
-    // Update payment status
-    await this.paymentRepository.update(payment.id, {
-      status: PaymentStatus.SUCCESS,
-    });
+    // Persist payment/order state and both notification jobs atomically. A
+    // repeated Razorpay webhook will hit the same idempotency keys and cannot
+    // create duplicate customer emails.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: { status: PaymentStatus.SUCCESS },
+      });
 
-    // Update order status
-    await this.orderRepository.update(payment.orderId, {
-      status: OrderStatus.PROCESSING,
-    });
+      await tx.order.update({
+        where: { id: payment.orderId },
+        data: { status: OrderStatus.PROCESSING },
+      });
 
-    // Get order details
-    const order = await this.orderRepository.findById(payment.orderId);
+      const order = await tx.order.findUnique({
+        where: { id: payment.orderId },
+        include: { user: true, items: { include: { product: true } } },
+      });
 
-    if (order) {
-      // Send payment success email
+      if (!order) throw new Error(`Order ${payment.orderId.toString()} not found after payment capture`);
+
       await this.emailService.sendPaymentSuccess({
         email: order.user.email,
         firstName: order.user.firstName,
         orderNumber: order.orderNumber,
         amount: Number(payment.amount),
-      });
+      }, tx);
 
-      // Send order confirmation email
       await this.emailService.sendOrderConfirmation({
         email: order.user.email,
         firstName: order.user.firstName,
@@ -150,9 +155,8 @@ export class PaymentWebhookController {
           quantity: item.quantity,
           price: Number(item.price),
         })),
-      });
-    }
-
+      }, tx);
+    });
     console.log("Payment captured:", data.id);
   }
 
