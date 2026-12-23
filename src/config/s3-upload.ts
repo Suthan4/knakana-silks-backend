@@ -45,6 +45,9 @@ export class S3UploadService {
   private s3Client: S3Client;
   private bucket: string;
   private stagingBucket: string;
+  private cloudFrontClient: CloudFrontClient | null = null;
+  private cloudFrontDistributionId: string | null = null;
+  private cloudFrontDomain: string;
   // Resolve Prisma lazily so services can be constructed in tests and contexts
   // that do not need compression settings/database access yet.
   private get prisma() {
@@ -77,6 +80,21 @@ export class S3UploadService {
           }
     );
     this.bucket = process.env.AWS_S3_BUCKET!;
+    this.cloudFrontDistributionId = process.env.AWS_CLOUDFRONT_DISTRIBUTION_ID || null;
+    this.cloudFrontDomain = (process.env.AWS_CLOUDFRONT_DOMAIN || process.env.CLOUDFRONT_DOMAIN || "d2eb3zuw9j68gk.cloudfront.net")
+      .replace(/^https?:\\/\\//i, "")
+      .replace(/\\/$/, "")
+      .toLowerCase();
+    if (this.cloudFrontDistributionId) {
+      this.cloudFrontClient = new CloudFrontClient({
+        // CloudFront is a global service; AWS SDK signing uses us-east-1.
+        region: "us-east-1",
+        credentials: {
+          accessKeyId: process.env.AWS_ACCESS_KEY_ID || "test",
+          secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || "test",
+        },
+      });
+    }
     // Production staging must use a separate private bucket; never place temporary
     // uploads in the public product-media bucket.
     this.stagingBucket = process.env.AWS_S3_STAGING_BUCKET || (isProd ? "" : this.bucket);
@@ -437,31 +455,155 @@ export class S3UploadService {
   }
 
   /**
-   * Delete a single file from S3 by key.
+   * Only allow keys that belong to application-managed media folders.
+   * Staging objects and arbitrary bucket paths must never be deletable here.
    */
-  async deleteFile(key: string): Promise<void> {
-    try {
-      console.log(`🗑️  Deleting: ${key}`);
-      await this.s3Client.send(
-        new DeleteObjectCommand({
-          Bucket: this.bucket,
-          Key: key,
-        })
-      );
-      console.log("✅ Deleted successfully");
-    } catch (error) {
-      console.error("❌ S3 delete failed:", error);
-      throw new Error("Failed to delete file");
+  private validateMediaKey(input: string): string {
+    if (typeof input !== "string" || !input.trim()) {
+      throw new ImageOptimizationError("SECURITY_VALIDATION_FAILED", "A valid S3 object key is required.", 400);
     }
+
+    let key: string;
+    try {
+      key = decodeURIComponent(input.trim()).replace(/^\\/+/, "");
+    } catch {
+      throw new ImageOptimizationError("SECURITY_VALIDATION_FAILED", "The S3 object key is malformed.", 400);
+    }
+
+    if (
+      !key || key.startsWith("/") || key.includes("\\\\") || key.includes("\\0") ||
+      key.split("/").some((part) => !part || part === "." || part === "..")
+    ) {
+      throw new ImageOptimizationError("SECURITY_VALIDATION_FAILED", "The S3 object key is invalid.", 400);
+    }
+
+    const allowedPrefixes = [
+      "products/", "categories/", "banners/", "home-sections/", "bulk/",
+      "reviews/", "returns/",
+    ];
+    if (!allowedPrefixes.some((prefix) => key.startsWith(prefix))) {
+      throw new ImageOptimizationError("SECURITY_VALIDATION_FAILED", "This object is outside the managed media folders.", 403);
+    }
+    return key;
   }
 
   /**
-   * Delete multiple files from S3 concurrently.
+   * Resolve supported CloudFront and S3 URL formats to a key. Reject arbitrary
+   * external URLs so the delete API cannot be used to target unrelated paths.
    */
-  async deleteFiles(keys: string[]): Promise<void> {
-    console.log(`🗑️  Deleting ${keys.length} file(s)…`);
-    const deletePromises = keys.map((key) => this.deleteFile(key));
-    await Promise.all(deletePromises);
+  extractKeyFromUrl(url: string): string {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new ImageOptimizationError("SECURITY_VALIDATION_FAILED", "Invalid media URL.", 400);
+    }
+
+    const region = process.env.AWS_REGION || "ap-south-1";
+    const s3Hosts = new Set([
+      `${this.bucket}.s3.${region}.amazonaws.com`.toLowerCase(),
+      `${this.bucket}.s3.amazonaws.com`.toLowerCase(),
+      `s3.${region}.amazonaws.com`.toLowerCase(),
+    ]);
+    const cloudFrontHost = this.cloudFrontDomain;
+    const hostname = parsed.hostname.toLowerCase();
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password ||
+        (!s3Hosts.has(hostname) && hostname !== cloudFrontHost)) {
+      throw new ImageOptimizationError("SECURITY_VALIDATION_FAILED", "The media URL does not belong to the configured S3 bucket or CloudFront distribution.", 403);
+    }
+
+    let key = parsed.pathname.replace(/^\\/+/, "");
+    if (hostname === `s3.${region}.amazonaws.com` && key.startsWith(`${this.bucket}/`)) {
+      key = key.slice(this.bucket.length + 1);
+    }
+    return this.validateMediaKey(key);
+  }
+
+  /**
+   * Check every database model that can retain a media URL or object key.
+   * A shared image must not be deleted while any product, review, return,
+   * banner, category, or home section still references it.
+   */
+  private async isMediaObjectReferenced(key: string): Promise<boolean> {
+    const region = process.env.AWS_REGION || "ap-south-1";
+    const possibleUrls = [
+      `https://${this.cloudFrontDomain}/${key}`,
+      `https://${this.bucket}.s3.${region}.amazonaws.com/${key}`,
+      `https://${this.bucket}.s3.amazonaws.com/${key}`,
+    ];
+    const urlFields = [
+      { url: { in: possibleUrls } },
+      { thumbnailUrl: { in: possibleUrls } },
+    ];
+
+    const checks = await Promise.all([
+      this.prisma.category.findFirst({ where: { image: { in: possibleUrls } }, select: { id: true } }),
+      this.prisma.productMedia.findFirst({ where: { OR: [{ key }, ...urlFields] }, select: { id: true } }),
+      this.prisma.productVariantMedia.findFirst({ where: { OR: [{ key }, ...urlFields] }, select: { id: true } }),
+      this.prisma.banner.findFirst({ where: { OR: [{ key }, ...urlFields, { mobileUrl: { in: possibleUrls } }] }, select: { id: true } }),
+      this.prisma.sectionMedia.findFirst({ where: { OR: [...urlFields, { mobileUrl: { in: possibleUrls } }] }, select: { id: true } }),
+      this.prisma.reviewMedia.findFirst({ where: { OR: [{ key }, ...urlFields] }, select: { id: true } }),
+      this.prisma.returnMedia.findFirst({ where: { OR: [{ key }, ...urlFields] }, select: { id: true } }),
+    ]);
+    return checks.some(Boolean);
+  }
+
+  /**
+   * Remove obsolete objects from S3, then invalidate only their CloudFront paths.
+   * The caller must persist the new database state before invoking this method.
+   */
+  async deleteFiles(keys: string[]): Promise<{ deletedKeys: string[]; skippedReferencedKeys: string[] }> {
+    const uniqueKeys = Array.from(new Set((keys || []).map((key) => this.validateMediaKey(key))));
+    if (!uniqueKeys.length) return { deletedKeys: [], skippedReferencedKeys: [] };
+
+    const isProd = process.env.NODE_ENV === "production" || process.env.NODE_ENV === "qa";
+    if (isProd && (!this.cloudFrontDistributionId || !this.cloudFrontClient)) {
+      throw new ImageOptimizationError("SECURITY_VALIDATION_FAILED", "AWS_CLOUDFRONT_DISTRIBUTION_ID is required before production media cleanup can run.", 503);
+    }
+
+    const references = await Promise.all(uniqueKeys.map(async (key) => ({
+      key,
+      referenced: await this.isMediaObjectReferenced(key),
+    })));
+    const skippedReferencedKeys = references.filter((item) => item.referenced).map((item) => item.key);
+    const deletableKeys = references.filter((item) => !item.referenced).map((item) => item.key);
+    if (!deletableKeys.length) {
+      return { deletedKeys: [], skippedReferencedKeys };
+    }
+
+    try {
+      await Promise.all(deletableKeys.map((key) => this.s3Client.send(
+        new DeleteObjectCommand({ Bucket: this.bucket, Key: key }),
+      )));
+
+      if (this.cloudFrontClient && this.cloudFrontDistributionId) {
+        // Keep invalidation batches bounded and invalidate once per batch, not once per object.
+        for (let offset = 0; offset < deletableKeys.length; offset += 1000) {
+          const batch = deletableKeys.slice(offset, offset + 1000);
+          await this.cloudFrontClient.send(new CreateInvalidationCommand({
+            DistributionId: this.cloudFrontDistributionId,
+            InvalidationBatch: {
+              CallerReference: `kankana-media-${randomUUID()}`,
+              Paths: {
+                Quantity: batch.length,
+                Items: batch.map((key) => `/${encodeURI(key)}`),
+              },
+            },
+          }));
+        }
+      }
+
+      console.log(`✅ Deleted ${deletableKeys.length} unreferenced S3 object(s); CloudFront invalidation requested where configured.`);
+      return { deletedKeys: deletableKeys, skippedReferencedKeys };
+    } catch (error) {
+      console.error("❌ S3 deletion / CloudFront invalidation failed:", error);
+      throw error;
+    }
+  }
+
+  /** Delete a single media object using the same reference-safe cleanup path. */
+  async deleteFile(key: string): Promise<{ deletedKeys: string[]; skippedReferencedKeys: string[] }> {
+    return this.deleteFiles([key]);
   }
 
   /**
@@ -518,15 +660,4 @@ export class S3UploadService {
     return folder ? `${folder.replace(/^\/+|\/+$/g, "")}/${key}` : key;
   }
 
-  /**
-   * Extract the S3 object key from a full S3 or CloudFront URL.
-   */
-  extractKeyFromUrl(url: string): string {
-    try {
-      const urlObj = new URL(url);
-      return urlObj.pathname.substring(1);
-    } catch {
-      throw new Error("Invalid S3 URL");
-    }
-  }
 }

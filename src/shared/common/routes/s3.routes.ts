@@ -131,6 +131,8 @@ router.post(
  */
 router.post(
   "/upload",
+  authenticate,
+  authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN),
   handleUpload(upload.single("file")),
   commonController.uploadFile
 );
@@ -143,6 +145,8 @@ router.post(
  */
 router.post(
   "/upload/multiple",
+  authenticate,
+  authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN),
   handleUpload(upload.array("files", 10)),
   commonController.uploadFiles
 );
@@ -152,13 +156,13 @@ router.post(
  * DELETE /api/upload
  * Body: { url: "https://…/key" } OR { key: "folder/file.webp" }
  */
-router.delete("/upload", jsonParser, commonController.deleteFile);
+router.delete("/upload", jsonParser, authenticate, authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN), commonController.deleteFile);
 
 /**
  * Delete multiple files
  * DELETE /api/upload/multiple
  * Body: { urls: ["url1", "url2"] } OR { keys: ["key1", "key2"] }
  */
-router.delete("/upload/multiple", jsonParser, commonController.deleteFiles);
+router.delete("/upload/multiple", jsonParser, authenticate, authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN), commonController.deleteFiles);
 
 export default router;

@@ -177,17 +177,23 @@ export class CommonController {
    */
   deleteFile = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { url, key } = req.body;
+      const { url, key } = req.body ?? {};
 
-      if (!url && !key) {
-        res.status(400).json({ success: false, error: "url or key is required" });
+      if ((!url || typeof url !== "string") && (!key || typeof key !== "string")) {
+        res.status(400).json({ success: false, error: "A string url or key is required" });
         return;
       }
 
-      const fileKey: string = key || this.s3Service.extractKeyFromUrl(url);
-      await this.s3Service.deleteFile(fileKey);
+      const fileKey = typeof key === "string" ? key : this.s3Service.extractKeyFromUrl(url);
+      const result = await this.s3Service.deleteFile(fileKey);
 
-      res.json({ success: true, message: "File deleted successfully" });
+      res.json({
+        success: true,
+        message: result.skippedReferencedKeys.length
+          ? "File is still referenced and was not deleted"
+          : "File deleted successfully",
+        ...result,
+      });
     } catch (error) {
       this.handleError(res, error, "deleteFile");
     }
@@ -200,18 +206,26 @@ export class CommonController {
    */
   deleteFiles = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { urls, keys } = req.body;
-
-      if (!urls && !keys) {
-        res.status(400).json({ success: false, error: "urls or keys are required" });
+      const { urls, keys } = req.body ?? {};
+      const hasUrls = Array.isArray(urls) && urls.every((value) => typeof value === "string");
+      const hasKeys = Array.isArray(keys) && keys.every((value) => typeof value === "string");
+      if (!hasUrls && !hasKeys) {
+        res.status(400).json({ success: false, error: "urls or keys must be an array of strings" });
         return;
       }
 
-      const fileKeys: string[] =
-        keys || urls.map((url: string) => this.s3Service.extractKeyFromUrl(url));
-      await this.s3Service.deleteFiles(fileKeys);
+      const fileKeys: string[] = hasKeys
+        ? keys
+        : urls.map((url: string) => this.s3Service.extractKeyFromUrl(url));
+      const result = await this.s3Service.deleteFiles(fileKeys);
 
-      res.json({ success: true, message: "Files deleted successfully" });
+      res.json({
+        success: true,
+        message: result.skippedReferencedKeys.length
+          ? "Some files are still referenced and were not deleted"
+          : "Files deleted successfully",
+        ...result,
+      });
     } catch (error) {
       this.handleError(res, error, "deleteFiles");
     }
