@@ -487,7 +487,6 @@ export class S3UploadService {
       key.split("/").some((segment) => segment === "." || segment === "..") ||
       key.startsWith("staging/") ||
       key.startsWith("/") ||
-      !["products/", "categories/", "banners/", "home-sections/", "bulk/", "reviews/", "returns/"].some((prefix) => key.startsWith(prefix))
     ) {
       throw new Error("Invalid public media object key");
     }
