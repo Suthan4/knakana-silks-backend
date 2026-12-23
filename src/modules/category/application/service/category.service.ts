@@ -4,6 +4,7 @@ import { ICategoryRepository } from "../../infrastructure/interface/Icategoryrep
 import { CacheService } from "@/cache/cache.service.js";
 import { CategoryCacheKeys, CategoryCacheTTL, CategoryCacheModule } from "../../category.cache.js";
 import { revalidateStorefrontCategories } from "@/shared/services/home-revalidation.service.js";
+import { S3UploadService } from "@/config/s3-upload.js";
 
 @injectable()
 export class CategoryService {
@@ -11,7 +12,9 @@ export class CategoryService {
     @inject("ICategoryRepository")
     private categoryRepository: ICategoryRepository,
     @inject(CacheService)
-    private cacheService: CacheService
+    private cacheService: CacheService,
+    @inject("S3UploadService")
+    private s3Service: S3UploadService
   ) {}
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -243,6 +246,9 @@ export class CategoryService {
       await this.assertSlugUnique(slug, categoryId);
     }
 
+    // Capture the old managed object before changing the database reference.
+    const previousImageKey = this.s3Service.tryExtractKeyFromUrl(category.image);
+
     // 3. Persist
     const updated = await this.categoryRepository.update(categoryId, {
       ...data,
@@ -261,6 +267,15 @@ export class CategoryService {
       await CategoryCacheModule.onCategoryUpdate(id, updated.slug);
     }
     void revalidateStorefrontCategories();
+
+    const updatedImageKey = this.s3Service.tryExtractKeyFromUrl(updated.image);
+    if (previousImageKey && previousImageKey !== updatedImageKey) {
+      try {
+        await this.s3Service.deleteFiles([previousImageKey]);
+      } catch (cleanupError) {
+        console.error("Category image cleanup failed after update:", cleanupError);
+      }
+    }
 
     return updated;
   }
@@ -288,7 +303,17 @@ export class CategoryService {
       );
     }
 
+    const imageKey = this.s3Service.tryExtractKeyFromUrl(category.image);
     await this.categoryRepository.delete(categoryId);
+
+    // The row is gone; the storage service still checks every other DB reference.
+    if (imageKey) {
+      try {
+        await this.s3Service.deleteFiles([imageKey]);
+      } catch (cleanupError) {
+        console.error("Category image cleanup failed after delete:", cleanupError);
+      }
+    }
 
     // Invalidate category cache
     await CategoryCacheModule.onCategoryDelete(id, category.slug);
