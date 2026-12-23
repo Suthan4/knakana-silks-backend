@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { CloudFrontClient, CreateInvalidationCommand } from "@aws-sdk/client-cloudfront";
@@ -486,7 +486,8 @@ export class S3UploadService {
       key.includes("\\") ||
       key.split("/").some((segment) => segment === "." || segment === "..") ||
       key.startsWith("staging/") ||
-      key.startsWith("/")
+      key.startsWith("/") ||
+      !["products/", "categories/", "banners/", "home-sections/", "bulk/", "reviews/", "returns/"].some((prefix) => key.startsWith(prefix))
     ) {
       throw new Error("Invalid public media object key");
     }
@@ -520,12 +521,14 @@ export class S3UploadService {
       }),
       db.productMedia.findFirst({
         where: {
+          isActive: true,
           OR: [{ key }, { url: urlEndsWith }, { thumbnailUrl: urlEndsWith }],
         },
         select: { id: true },
       }),
       db.productVariantMedia.findFirst({
         where: {
+          isActive: true,
           OR: [{ key }, { url: urlEndsWith }, { thumbnailUrl: urlEndsWith }],
         },
         select: { id: true },
@@ -594,14 +597,16 @@ export class S3UploadService {
       return;
     }
 
-    // CloudFront accepts up to 3,000 paths per invalidation batch.
-    for (let index = 0; index < keys.length; index += 3000) {
-      const batch = keys.slice(index, index + 3000);
+    // Keep batches comfortably below the CloudFront API path limit.
+    for (let index = 0; index < keys.length; index += 1000) {
+      const batch = keys.slice(index, index + 1000).sort();
+      // Stable caller references make retrying the same batch idempotent.
+      const callerReference = createHash("sha256").update(batch.join("\n")).digest("hex");
       await this.cloudFrontClient.send(
         new CreateInvalidationCommand({
           DistributionId: this.cloudFrontDistributionId,
           InvalidationBatch: {
-            CallerReference: `kankana-media-cleanup-${randomUUID()}`,
+            CallerReference: `kankana-media-cleanup-${callerReference}`,
             Paths: {
               Quantity: batch.length,
               Items: batch.map((key) => `/${key}`),
@@ -619,7 +624,7 @@ export class S3UploadService {
    */
   async deleteFiles(keysOrUrls: string[]): Promise<S3DeleteResult[]> {
     const keys = Array.from(
-      new Set((keysOrUrls || []).map((value) => this.normalizePublicObjectKey(value)))
+      new Set((keysOrUrls || []).map((value) => this.normalizePublicObjectKey(value)).sort())
     );
     if (!keys.length) return [];
 
@@ -630,6 +635,11 @@ export class S3UploadService {
       }))
     );
     const deletable = references.filter((item) => !item.referenced).map((item) => item.key);
+    const isProd =
+      process.env.NODE_ENV === "production" || process.env.NODE_ENV === "qa";
+    if (deletable.length && isProd && (!this.cloudFrontDistributionId || !this.cloudFrontClient)) {
+      throw new Error("Configure CLOUDFRONT_DISTRIBUTION_ID before deleting production media.");
+    }
     const results: S3DeleteResult[] = references
       .filter((item) => item.referenced)
       .map((item) => ({ key: item.key, deleted: false, reason: "still_referenced" }));
