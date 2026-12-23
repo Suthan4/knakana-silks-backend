@@ -92,6 +92,11 @@ export class BannerService {
 
     const updateData: any = { ...data };
 
+    // Keep the banner's object key synchronized whenever its desktop URL changes.
+    if (data.url !== undefined && data.key === undefined) {
+      updateData.key = this.s3Service.tryExtractKeyFromUrl(data.url) ?? null;
+    }
+
     // Convert fileSize to BigInt if provided
     if (data.fileSize !== undefined) {
       updateData.fileSize = BigInt(data.fileSize);
