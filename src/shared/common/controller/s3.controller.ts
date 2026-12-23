@@ -177,41 +177,56 @@ export class CommonController {
    */
   deleteFile = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { url, key } = req.body;
-
-      if (!url && !key) {
+      const { url, key } = req.body || {};
+      if (typeof url !== "string" && typeof key !== "string") {
         res.status(400).json({ success: false, error: "url or key is required" });
         return;
       }
 
-      const fileKey: string = key || this.s3Service.extractKeyFromUrl(url);
-      await this.s3Service.deleteFile(fileKey);
-
-      res.json({ success: true, message: "File deleted successfully" });
+      const result = await this.s3Service.deleteFile(
+        typeof key === "string" ? key : url
+      );
+      res.json({
+        success: true,
+        deleted: result.deleted,
+        key: result.key,
+        message: result.deleted
+          ? "File deleted from S3 and CloudFront invalidation submitted."
+          : "File was kept because saved content still references it.",
+      });
     } catch (error) {
       this.handleError(res, error, "deleteFile");
     }
   };
 
-  /**
-   * Delete multiple files
-   * DELETE /api/upload/multiple
-   * Body: { urls: ["url1", "url2"] } OR { keys: ["key1", "key2"] }
-   */
+  /** Delete only objects that have no remaining references in saved content. */
   deleteFiles = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { urls, keys } = req.body;
-
-      if (!urls && !keys) {
-        res.status(400).json({ success: false, error: "urls or keys are required" });
+      const { urls, keys } = req.body || {};
+      const candidates = Array.isArray(keys) ? keys : urls;
+      if (
+        !Array.isArray(candidates) ||
+        candidates.some((value) => typeof value !== "string")
+      ) {
+        res.status(400).json({
+          success: false,
+          error: "urls or keys must be an array of strings",
+        });
         return;
       }
 
-      const fileKeys: string[] =
-        keys || urls.map((url: string) => this.s3Service.extractKeyFromUrl(url));
-      await this.s3Service.deleteFiles(fileKeys);
-
-      res.json({ success: true, message: "Files deleted successfully" });
+      const results = await this.s3Service.deleteFiles(candidates);
+      const deletedCount = results.filter((item) => item.deleted).length;
+      const skippedCount = results.filter((item) => !item.deleted).length;
+      res.json({
+        success: true,
+        deletedCount,
+        skippedCount,
+        results,
+        message: skippedCount
+          ? "Deleted " + deletedCount + " file(s); kept " + skippedCount + " referenced file(s)."
+          : "Deleted " + deletedCount + " file(s) and submitted CloudFront invalidation.",
+      });
     } catch (error) {
       this.handleError(res, error, "deleteFiles");
     }
