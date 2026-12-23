@@ -392,11 +392,13 @@ export class ProductService {
       ] as any[];
       const incomingKeys = new Set(incomingMedia.flatMap((media: any) => [
         media.key,
-        media.url ? this.s3Service.extractKeyFromUrl(media.url) : undefined,
+        media.url ? this.s3Service.tryExtractKeyFromUrl(media.url) : undefined,
+        media.thumbnailUrl ? this.s3Service.tryExtractKeyFromUrl(media.thumbnailUrl) : undefined,
       ]).filter(Boolean).map(String));
       for (const media of mediaCollectionsToCompare.flat()) {
         if (media.isActive === false) continue;
-        const key = media.key || (media.url ? this.s3Service.extractKeyFromUrl(media.url) : undefined);
+        const key = media.key || (media.url ? this.s3Service.tryExtractKeyFromUrl(media.url) : undefined) ||
+          (media.thumbnailUrl ? this.s3Service.tryExtractKeyFromUrl(media.thumbnailUrl) : undefined);
         if (key && !incomingKeys.has(String(key)) && /^(products|products\/variants)\//.test(String(key))) {
           obsoleteMediaKeys.add(String(key));
         }
@@ -1165,27 +1167,37 @@ export class ProductService {
     const product = await this.productRepository.findById(BigInt(id));
     if (!product) throw new NotFoundError("Product not found");
 
-    // ✅ Collect all S3 URLs before deleting
-    const allUrls: string[] = [
-      ...(product.media?.map((m) => m.url) ?? []),
-      ...(product.variants?.flatMap((v) => 
-        (v as any).media?.map((m: any) => m.url) ?? []
-      ) ?? []),
-    ].filter((url): url is string => Boolean(url) && !isTemporaryGoogleMediaUrl(url));
+    // Collect all managed product media objects while the product is still readable.
+    const mediaRows = [
+      ...(product.media ?? []),
+      ...(product.variants?.flatMap((variant: any) => variant.media ?? []) ?? []),
+    ] as any[];
 
-    // Never treat a Drive proxy / Google thumbnail as an S3 object key.
-    // ✅ Delete from S3 (non-fatal — still delete DB record if S3 fails)
-    if (allUrls.length > 0) {
+    const mediaKeys = Array.from(new Set(mediaRows.flatMap((media: any) => {
+      const explicitKey =
+        typeof media.key === "string" &&
+        /^(products|products\/variants)\//.test(media.key)
+          ? media.key
+          : null;
+      return [
+        explicitKey,
+        this.s3Service.tryExtractKeyFromUrl(media.url),
+        this.s3Service.tryExtractKeyFromUrl(media.thumbnailUrl),
+      ].filter((key): key is string => Boolean(key));
+    })));
+
+    // Delete the DB row first so the reference-aware cleanup can prove that
+    // these media objects are no longer used by this product.
+    await this.productRepository.delete(BigInt(id));
+
+    if (mediaKeys.length) {
       try {
-        const keys = allUrls.map((url) => this.s3Service.extractKeyFromUrl(url));
-        await this.s3Service.deleteFiles(keys);
-        console.log(`🗑️ Deleted ${keys.length} S3 files for product ${id}`);
+        await this.s3Service.deleteFiles(mediaKeys);
       } catch (s3Error) {
-        console.error("⚠️ S3 cleanup failed (non-fatal):", s3Error);
+        // The product delete is committed. Keep the failure visible for cleanup retry.
+        console.error("Product media cleanup failed after product delete:", s3Error);
       }
     }
-
-    await this.productRepository.delete(BigInt(id));
     await this.invalidateProductCache(BigInt(id), product.slug);
     void revalidateStorefrontProducts();
   }
