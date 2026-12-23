@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { CloudFrontClient, CreateInvalidationCommand } from "@aws-sdk/client-cloudfront";
 import {
   S3Client,
   PutObjectCommand,
@@ -37,10 +38,19 @@ export interface S3UploadFileResult {
   error?: string;
 }
 
+export interface S3DeleteResult {
+  key: string;
+  deleted: boolean;
+  reason?: "still_referenced";
+}
+
 export class S3UploadService {
   private s3Client: S3Client;
   private bucket: string;
   private stagingBucket: string;
+  private cloudFrontClient: CloudFrontClient | null = null;
+  private cloudFrontDistributionId?: string;
+  private cloudFrontDomain: string;
   // Resolve Prisma lazily so services can be constructed in tests and contexts
   // that do not need compression settings/database access yet.
   private get prisma() {
@@ -73,6 +83,29 @@ export class S3UploadService {
           }
     );
     this.bucket = process.env.AWS_S3_BUCKET!;
+    const configuredCloudFrontDomain =
+      process.env.CLOUDFRONT_DOMAIN || "d2eb3zuw9j68gk.cloudfront.net";
+    this.cloudFrontDomain = new URL(
+      configuredCloudFrontDomain.includes("://")
+        ? configuredCloudFrontDomain
+        : `https://${configuredCloudFrontDomain}`
+    ).hostname.toLowerCase();
+    this.cloudFrontDistributionId =
+      process.env.CLOUDFRONT_DISTRIBUTION_ID?.trim() || undefined;
+    if (this.cloudFrontDistributionId) {
+      const credentials =
+        process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY
+          ? {
+              accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+              secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+            }
+          : undefined;
+      this.cloudFrontClient = new CloudFrontClient({
+        // CloudFront is a global service; its SDK endpoint is in us-east-1.
+        region: "us-east-1",
+        ...(credentials ? { credentials } : {}),
+      });
+    }
     // Production staging must use a separate private bucket; never place temporary
     // uploads in the public product-media bucket.
     this.stagingBucket = process.env.AWS_S3_STAGING_BUCKET || (isProd ? "" : this.bucket);
@@ -232,7 +265,7 @@ export class S3UploadService {
 
     const buildUrl = (key: string): string =>
       isProd
-        ? `https://d2eb3zuw9j68gk.cloudfront.net/${key}`
+        ? `https://${this.cloudFrontDomain}/${key}`
         : `${process.env.AWS_S3_ENDPOINT || "http://localhost:4566"}/${this.bucket}/${key}`;
 
     try {
@@ -435,29 +468,267 @@ export class S3UploadService {
   /**
    * Delete a single file from S3 by key.
    */
-  async deleteFile(key: string): Promise<void> {
-    try {
-      console.log(`🗑️  Deleting: ${key}`);
-      await this.s3Client.send(
-        new DeleteObjectCommand({
-          Bucket: this.bucket,
-          Key: key,
+  /**
+   * Normalize a public media object key or one of our S3/CloudFront URLs.
+   * Staging objects are intentionally excluded from this public-media API.
+   */
+  private normalizePublicObjectKey(value: string): string {
+    const input = String(value || "").trim();
+    if (!input) throw new Error("S3 object key is required");
+
+    const key = /^https?:\/\//i.test(input)
+      ? this.extractKeyFromUrl(input)
+      : input.replace(/^\/+/, "");
+
+    if (
+      !key ||
+      key.length > 1024 ||
+      key.includes("\\") ||
+      key.split("/").some((segment) => segment === "." || segment === "..") ||
+      key.startsWith("staging/") ||
+      key.startsWith("/")
+    ) {
+      throw new Error("Invalid public media object key");
+    }
+
+    return key;
+  }
+
+  private knownPublicUrlsForKey(key: string): string[] {
+    const region = process.env.AWS_REGION || "ap-south-1";
+    return [
+      `https://${this.cloudFrontDomain}/${key}`,
+      `https://${this.bucket}.s3.${region}.amazonaws.com/${key}`,
+      `https://${this.bucket}.s3.amazonaws.com/${key}`,
+    ];
+  }
+
+  /**
+   * Check every persisted media location before removing an object. This guards
+   * shared images (for example, a product image reused by a home section).
+   */
+  private async isPublicObjectReferenced(key: string): Promise<boolean> {
+    const db = this.prisma as any;
+    const suffix = `/${key}`;
+    const urlEndsWith = { endsWith: suffix };
+    const knownUrls = this.knownPublicUrlsForKey(key);
+
+    const references = await Promise.all([
+      db.category.findFirst({
+        where: { image: urlEndsWith },
+        select: { id: true },
+      }),
+      db.productMedia.findFirst({
+        where: {
+          OR: [{ key }, { url: urlEndsWith }, { thumbnailUrl: urlEndsWith }],
+        },
+        select: { id: true },
+      }),
+      db.productVariantMedia.findFirst({
+        where: {
+          OR: [{ key }, { url: urlEndsWith }, { thumbnailUrl: urlEndsWith }],
+        },
+        select: { id: true },
+      }),
+      db.banner.findFirst({
+        where: {
+          OR: [
+            { key },
+            { url: urlEndsWith },
+            { mobileUrl: urlEndsWith },
+            { thumbnailUrl: urlEndsWith },
+          ],
+        },
+        select: { id: true },
+      }),
+      db.sectionMedia.findFirst({
+        where: {
+          OR: [
+            { url: urlEndsWith },
+            { mobileUrl: urlEndsWith },
+            { thumbnailUrl: urlEndsWith },
+          ],
+        },
+        select: { id: true },
+      }),
+      db.reviewMedia.findFirst({
+        where: {
+          OR: [{ key }, { url: urlEndsWith }, { thumbnailUrl: urlEndsWith }],
+        },
+        select: { id: true },
+      }),
+      db.returnMedia.findFirst({
+        where: {
+          OR: [{ key }, { url: urlEndsWith }, { thumbnailUrl: urlEndsWith }],
+        },
+        select: { id: true },
+      }),
+      db.review.findFirst({
+        where: { images: { hasSome: knownUrls } },
+        select: { id: true },
+      }),
+      db.return.findFirst({
+        where: { images: { hasSome: knownUrls } },
+        select: { id: true },
+      }),
+      db.seoMeta.findFirst({
+        where: { ogImage: urlEndsWith },
+        select: { id: true },
+      }),
+    ]);
+
+    return references.some(Boolean);
+  }
+
+  private async invalidateCloudFrontPaths(keys: string[]): Promise<void> {
+    if (!keys.length) return;
+
+    const isProd =
+      process.env.NODE_ENV === "production" || process.env.NODE_ENV === "qa";
+    if (!this.cloudFrontDistributionId || !this.cloudFrontClient) {
+      if (isProd) {
+        throw new Error(
+          "CLOUDFRONT_DISTRIBUTION_ID is required before deleting production media."
+        );
+      }
+      return;
+    }
+
+    // CloudFront accepts up to 3,000 paths per invalidation batch.
+    for (let index = 0; index < keys.length; index += 3000) {
+      const batch = keys.slice(index, index + 3000);
+      await this.cloudFrontClient.send(
+        new CreateInvalidationCommand({
+          DistributionId: this.cloudFrontDistributionId,
+          InvalidationBatch: {
+            CallerReference: `kankana-media-cleanup-${randomUUID()}`,
+            Paths: {
+              Quantity: batch.length,
+              Items: batch.map((key) => `/${key}`),
+            },
+          },
         })
       );
-      console.log("✅ Deleted successfully");
-    } catch (error) {
-      console.error("❌ S3 delete failed:", error);
-      throw new Error("Failed to delete file");
     }
   }
 
   /**
-   * Delete multiple files from S3 concurrently.
+   * Delete only objects that no longer appear in any persisted media field.
+   * A single CloudFront invalidation request is used for the whole deletion
+   * batch (up to 3,000 paths), rather than invalidating the entire distribution.
    */
-  async deleteFiles(keys: string[]): Promise<void> {
-    console.log(`🗑️  Deleting ${keys.length} file(s)…`);
-    const deletePromises = keys.map((key) => this.deleteFile(key));
-    await Promise.all(deletePromises);
+  async deleteFiles(keysOrUrls: string[]): Promise<S3DeleteResult[]> {
+    const keys = Array.from(
+      new Set((keysOrUrls || []).map((value) => this.normalizePublicObjectKey(value)))
+    );
+    if (!keys.length) return [];
+
+    const references = await Promise.all(
+      keys.map(async (key) => ({
+        key,
+        referenced: await this.isPublicObjectReferenced(key),
+      }))
+    );
+    const deletable = references.filter((item) => !item.referenced).map((item) => item.key);
+    const results: S3DeleteResult[] = references
+      .filter((item) => item.referenced)
+      .map((item) => ({ key: item.key, deleted: false, reason: "still_referenced" }));
+
+    if (!deletable.length) return results;
+
+    const deletions = await Promise.allSettled(
+      deletable.map((key) =>
+        this.s3Client.send(
+          new DeleteObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+          })
+        )
+      )
+    );
+
+    const deletedKeys: string[] = [];
+    const failures: string[] = [];
+    deletions.forEach((result, index) => {
+      const key = deletable[index];
+      if (result.status === "fulfilled") {
+        deletedKeys.push(key);
+        results.push({ key, deleted: true });
+      } else {
+        failures.push(key);
+        console.error(`S3 delete failed for ${key}:`, result.reason);
+      }
+    });
+
+    // Invalidate only successfully deleted objects. If invalidation fails,
+    // surface the error so the caller can retry; S3 deletion is idempotent.
+    await this.invalidateCloudFrontPaths(deletedKeys);
+
+    if (failures.length) {
+      throw new Error(`Failed to delete ${failures.length} S3 object(s): ${failures.join(", ")}`);
+    }
+
+    return results;
+  }
+
+  async deleteFile(keyOrUrl: string): Promise<S3DeleteResult> {
+    const [result] = await this.deleteFiles([keyOrUrl]);
+    return result || {
+      key: this.normalizePublicObjectKey(keyOrUrl),
+      deleted: false,
+      reason: "still_referenced",
+    };
+  }
+
+  /**
+   * Safely extract an object key only from URLs belonging to this bucket,
+   * CloudFront distribution, or the configured local S3 endpoint.
+   */
+  extractKeyFromUrl(url: string): string {
+    try {
+      const parsed = new URL(url);
+      const region = process.env.AWS_REGION || "ap-south-1";
+      const allowedHosts = new Set([
+        this.cloudFrontDomain,
+        `${this.bucket}.s3.${region}.amazonaws.com`,
+        `${this.bucket}.s3.amazonaws.com`,
+      ]);
+
+      const localEndpoint = process.env.AWS_S3_ENDPOINT;
+      let isLocalEndpoint = false;
+      if (localEndpoint) {
+        try {
+          isLocalEndpoint = parsed.host.toLowerCase() === new URL(localEndpoint).host.toLowerCase();
+        } catch {
+          isLocalEndpoint = false;
+        }
+      }
+
+      if (!allowedHosts.has(parsed.hostname.toLowerCase()) && !isLocalEndpoint) {
+        throw new Error("URL does not belong to the configured media bucket or CloudFront distribution");
+      }
+
+      let key = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+      if (isLocalEndpoint && key.startsWith(`${this.bucket}/`)) {
+        key = key.slice(this.bucket.length + 1);
+      }
+
+      return this.normalizePublicObjectKey(key);
+    } catch (error) {
+      throw new Error(
+        error instanceof Error ? error.message : "Invalid S3/CloudFront URL"
+      );
+    }
+  }
+
+  /** Return null for non-managed/external URLs instead of treating them as S3 objects. */
+  tryExtractKeyFromUrl(url?: string | null): string | null {
+    if (!url) return null;
+    try {
+      return this.extractKeyFromUrl(url);
+    } catch {
+      return null;
+    }
   }
 
   /**
