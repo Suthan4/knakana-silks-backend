@@ -9,12 +9,15 @@ import { revalidateStorefrontHome } from "@/shared/services/home-revalidation.se
 import { CacheModule } from "@/config/cache.module.js";
 import { cacheService } from "@/cache/cache.service.js";
 import { CacheKeys, CacheTTL } from "@/cache/cache.keys.js";
+import { S3UploadService } from "@/config/s3-upload.js";
 
 @injectable()
 export class HomeSectionService {
   constructor(
     @inject("IHomeSectionRepository")
-    private homeSectionRepository: IHomeSectionRepository
+    private homeSectionRepository: IHomeSectionRepository,
+    @inject("S3UploadService")
+    private s3Service: S3UploadService
   ) {}
 
   async createHomeSection(data: {
@@ -136,6 +139,14 @@ export class HomeSectionService {
       throw new Error("Home section not found");
     }
 
+    const previousMediaKeys = (section.media || [])
+      .flatMap((media: any) => [
+        this.s3Service.tryExtractKeyFromUrl(media.url),
+        this.s3Service.tryExtractKeyFromUrl(media.mobileUrl),
+        this.s3Service.tryExtractKeyFromUrl(media.thumbnailUrl),
+      ])
+      .filter((key): key is string => Boolean(key));
+
     // Update basic fields
     const updateData: any = {};
     if (data.type !== undefined) updateData.type = data.type;
@@ -203,6 +214,17 @@ export class HomeSectionService {
     }
 
     const updatedSection = await this.homeSectionRepository.findById(sectionId);
+
+    // The new media rows are already persisted. Remove only old objects that
+    // have no remaining references anywhere else in the catalog.
+    if (data.media !== undefined && previousMediaKeys.length) {
+      try {
+        await this.s3Service.deleteFiles(previousMediaKeys);
+      } catch (cleanupError) {
+        console.error("Home section media cleanup failed after update:", cleanupError);
+      }
+    }
+
     await CacheModule.home.clearAll();
     await revalidateStorefrontHome();
     return updatedSection;
@@ -216,7 +238,24 @@ export class HomeSectionService {
       throw new Error("Home section not found");
     }
 
+    const mediaKeys = (section.media || [])
+      .flatMap((media: any) => [
+        this.s3Service.tryExtractKeyFromUrl(media.url),
+        this.s3Service.tryExtractKeyFromUrl(media.mobileUrl),
+        this.s3Service.tryExtractKeyFromUrl(media.thumbnailUrl),
+      ])
+      .filter((key): key is string => Boolean(key));
+
     await this.homeSectionRepository.delete(sectionId);
+
+    if (mediaKeys.length) {
+      try {
+        await this.s3Service.deleteFiles(mediaKeys);
+      } catch (cleanupError) {
+        console.error("Home section media cleanup failed after delete:", cleanupError);
+      }
+    }
+
     await CacheModule.home.clearAll();
     await revalidateStorefrontHome();
   }
