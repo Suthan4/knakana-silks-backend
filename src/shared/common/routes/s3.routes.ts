@@ -131,8 +131,6 @@ router.post(
  */
 router.post(
   "/upload",
-  authenticate,
-  authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN),
   handleUpload(upload.single("file")),
   commonController.uploadFile
 );
@@ -145,8 +143,6 @@ router.post(
  */
 router.post(
   "/upload/multiple",
-  authenticate,
-  authorize(UserRole.ADMIN, UserRole.SUPER_ADMIN),
   handleUpload(upload.array("files", 10)),
   commonController.uploadFiles
 );
