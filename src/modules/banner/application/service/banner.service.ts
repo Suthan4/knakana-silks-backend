@@ -6,12 +6,15 @@ import { revalidateStorefrontHome } from "@/shared/services/home-revalidation.se
 import { CacheModule } from "@/config/cache.module.js";
 import { cacheService } from "@/cache/cache.service.js";
 import { CacheKeys, CacheTTL } from "@/cache/cache.keys.js";
+import { S3UploadService } from "@/config/s3-upload.js";
 
 @injectable()
 export class BannerService {
   constructor(
     @inject("IBannerRepository")
-    private bannerRepository: IBannerRepository
+    private bannerRepository: IBannerRepository,
+    @inject("S3UploadService")
+    private s3Service: S3UploadService
   ) {}
 
   async createBanner(data: {
@@ -81,6 +84,12 @@ export class BannerService {
       throw new Error("Banner not found");
     }
 
+    const previousMediaKeys = [
+      this.s3Service.tryExtractKeyFromUrl(banner.url),
+      this.s3Service.tryExtractKeyFromUrl(banner.mobileUrl),
+      this.s3Service.tryExtractKeyFromUrl(banner.thumbnailUrl),
+    ].filter((key): key is string => Boolean(key));
+
     const updateData: any = { ...data };
 
     // Convert fileSize to BigInt if provided
@@ -89,6 +98,22 @@ export class BannerService {
     }
 
     const updated = await this.bannerRepository.update(bannerId, updateData);
+
+    const currentMediaKeys = new Set([
+      this.s3Service.tryExtractKeyFromUrl(updated.url),
+      this.s3Service.tryExtractKeyFromUrl(updated.mobileUrl),
+      this.s3Service.tryExtractKeyFromUrl(updated.thumbnailUrl),
+    ].filter((key): key is string => Boolean(key)));
+
+    const obsoleteMediaKeys = previousMediaKeys.filter((key) => !currentMediaKeys.has(key));
+    if (obsoleteMediaKeys.length) {
+      try {
+        await this.s3Service.deleteFiles(obsoleteMediaKeys);
+      } catch (cleanupError) {
+        console.error("Banner media cleanup failed after update:", cleanupError);
+      }
+    }
+
     await CacheModule.home.clearAll();
     await revalidateStorefrontHome();
     return updated;
@@ -102,7 +127,22 @@ export class BannerService {
       throw new Error("Banner not found");
     }
 
+    const mediaKeys = [
+      this.s3Service.tryExtractKeyFromUrl(banner.url),
+      this.s3Service.tryExtractKeyFromUrl(banner.mobileUrl),
+      this.s3Service.tryExtractKeyFromUrl(banner.thumbnailUrl),
+    ].filter((key): key is string => Boolean(key));
+
     await this.bannerRepository.delete(bannerId);
+
+    if (mediaKeys.length) {
+      try {
+        await this.s3Service.deleteFiles(mediaKeys);
+      } catch (cleanupError) {
+        console.error("Banner media cleanup failed after delete:", cleanupError);
+      }
+    }
+
     await CacheModule.home.clearAll();
     await revalidateStorefrontHome();
   }
