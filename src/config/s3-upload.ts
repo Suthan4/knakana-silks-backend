@@ -538,8 +538,8 @@ export class S3UploadService {
 
     const checks = await Promise.all([
       this.prisma.category.findFirst({ where: { image: { in: possibleUrls } }, select: { id: true } }),
-      this.prisma.productMedia.findFirst({ where: { OR: [{ key }, ...urlFields] }, select: { id: true } }),
-      this.prisma.productVariantMedia.findFirst({ where: { OR: [{ key }, ...urlFields] }, select: { id: true } }),
+      this.prisma.productMedia.findFirst({ where: { isActive: true, OR: [{ key }, ...urlFields] }, select: { id: true } }),
+      this.prisma.productVariantMedia.findFirst({ where: { isActive: true, OR: [{ key }, ...urlFields] }, select: { id: true } }),
       this.prisma.banner.findFirst({ where: { OR: [{ key }, ...urlFields, { mobileUrl: { in: possibleUrls } }] }, select: { id: true } }),
       this.prisma.sectionMedia.findFirst({ where: { OR: [...urlFields, { mobileUrl: { in: possibleUrls } }] }, select: { id: true } }),
       this.prisma.reviewMedia.findFirst({ where: { OR: [{ key }, ...urlFields] }, select: { id: true } }),
