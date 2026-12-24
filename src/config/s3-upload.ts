@@ -81,19 +81,15 @@ export class S3UploadService {
     );
     this.bucket = process.env.AWS_S3_BUCKET!;
     this.cloudFrontDistributionId = process.env.AWS_CLOUDFRONT_DISTRIBUTION_ID || null;
-    this.cloudFrontDomain = (process.env.AWS_CLOUDFRONT_DOMAIN || process.env.CLOUDFRONT_DOMAIN || "d2eb3zuw9j68gk.cloudfront.net")
-      .replace(/^https?:\\/\\//i, "")
-      .replace(/\\/$/, "")
-      .toLowerCase();
+    let cloudFrontDomain = process.env.AWS_CLOUDFRONT_DOMAIN || process.env.CLOUDFRONT_DOMAIN || "d2eb3zuw9j68gk.cloudfront.net";
+    if (cloudFrontDomain.startsWith("https://")) cloudFrontDomain = cloudFrontDomain.slice(8);
+    else if (cloudFrontDomain.startsWith("http://")) cloudFrontDomain = cloudFrontDomain.slice(7);
+    while (cloudFrontDomain.endsWith("/")) cloudFrontDomain = cloudFrontDomain.slice(0, -1);
+    this.cloudFrontDomain = cloudFrontDomain.toLowerCase();
     if (this.cloudFrontDistributionId) {
-      this.cloudFrontClient = new CloudFrontClient({
-        // CloudFront is a global service; AWS SDK signing uses us-east-1.
-        region: "us-east-1",
-        credentials: {
-          accessKeyId: process.env.AWS_ACCESS_KEY_ID || "test",
-          secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || "test",
-        },
-      });
+      // CloudFront is global; use the default AWS credential provider chain
+      // so an EC2 instance profile can authorize invalidations without keys in env.
+      this.cloudFrontClient = new CloudFrontClient({ region: "us-east-1" });
     }
     // Production staging must use a separate private bucket; never place temporary
     // uploads in the public product-media bucket.
@@ -465,13 +461,15 @@ export class S3UploadService {
 
     let key: string;
     try {
-      key = decodeURIComponent(input.trim()).replace(/^\\/+/, "");
+      key = decodeURIComponent(input.trim());
+      while (key.startsWith("/")) key = key.slice(1);
     } catch {
       throw new ImageOptimizationError("SECURITY_VALIDATION_FAILED", "The S3 object key is malformed.", 400);
     }
 
+    const backslash = String.fromCharCode(92);
     if (
-      !key || key.startsWith("/") || key.includes("\\\\") || key.includes("\\0") ||
+      !key || key.includes(backslash) || key.includes(String.fromCharCode(0)) ||
       key.split("/").some((part) => !part || part === "." || part === "..")
     ) {
       throw new ImageOptimizationError("SECURITY_VALIDATION_FAILED", "The S3 object key is invalid.", 400);
@@ -505,14 +503,16 @@ export class S3UploadService {
       `${this.bucket}.s3.amazonaws.com`.toLowerCase(),
       `s3.${region}.amazonaws.com`.toLowerCase(),
     ]);
-    const cloudFrontHost = this.cloudFrontDomain;
     const hostname = parsed.hostname.toLowerCase();
-    if (parsed.protocol !== "https:" || parsed.username || parsed.password ||
-        (!s3Hosts.has(hostname) && hostname !== cloudFrontHost)) {
+    if (
+      parsed.protocol !== "https:" || parsed.username || parsed.password ||
+      (!s3Hosts.has(hostname) && hostname !== this.cloudFrontDomain)
+    ) {
       throw new ImageOptimizationError("SECURITY_VALIDATION_FAILED", "The media URL does not belong to the configured S3 bucket or CloudFront distribution.", 403);
     }
 
-    let key = parsed.pathname.replace(/^\\/+/, "");
+    let key = parsed.pathname;
+    while (key.startsWith("/")) key = key.slice(1);
     if (hostname === `s3.${region}.amazonaws.com` && key.startsWith(`${this.bucket}/`)) {
       key = key.slice(this.bucket.length + 1);
     }
@@ -586,7 +586,7 @@ export class S3UploadService {
               CallerReference: `kankana-media-${randomUUID()}`,
               Paths: {
                 Quantity: batch.length,
-                Items: batch.map((key) => `/${encodeURI(key)}`),
+                Items: batch.map((key) => `/${key.split("/").map((part) => encodeURIComponent(part)).join("/")}`),
               },
             },
           }));
