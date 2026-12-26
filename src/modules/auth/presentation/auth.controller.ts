@@ -133,10 +133,29 @@ export class AuthController {
         });
         return;
       }
-      logger.error("Unable to send email OTP", error);
-      res.status(error instanceof z.ZodError ? 400 : 502).json({
+      if (error instanceof z.ZodError) {
+        res.status(400).json({
+          success: false,
+          message: "Please enter a valid email address.",
+        });
+        return;
+      }
+
+      const message = error instanceof Error ? error.message : String(error ?? "");
+      if (/please wait 60 seconds/i.test(message)) {
+        res.status(429).json({
+          success: false,
+          message: "Please wait a minute before requesting another code.",
+        });
+        return;
+      }
+
+      // Keep provider details (SES identity, IAM, region, SMTP) in server logs.
+      // Never expose infrastructure errors or recipient addresses to storefront users.
+      logger.error("Unable to send customer email OTP", error);
+      res.status(503).json({
         success: false,
-        message: error.message || "Unable to send verification code",
+        message: "We couldn't send your verification code right now. Please try again shortly.",
       });
     }
   }
